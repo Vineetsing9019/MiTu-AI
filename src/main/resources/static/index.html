@@ -36,7 +36,7 @@
     <section id="chat" class="panel active">
       <div id="messages" class="messages">
         <div class="msg bot">
-          <div class="bubble">Hi, I'm <b>MiTu</b> 👋 Tap <b>📎</b> to attach a PDF (your resume, notes, a policy…), then ask me anything about it. I'll answer and show the page I found it on. You can also ask me general questions.</div>
+          <div class="bubble">Hi, I'm <b>MiTu</b> 👋 Tap <b>📎</b> to attach a PDF, Word or text file (your resume, notes, a policy…), then ask me anything about it. I'll answer and show the page I found it on: tap the source to open that page. Your files are private to you. You can also ask me general questions.</div>
         </div>
       </div>
       <div class="suggest" id="suggest">
@@ -47,8 +47,8 @@
         <button>What's in the news in India today?</button>
       </div>
       <form id="ask" class="ask">
-        <label class="attach" title="Attach a PDF" aria-label="Attach a PDF">
-          <input type="file" id="chatPdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>📎
+        <label class="attach" title="Attach a file (PDF, Word, .txt, .md)" aria-label="Attach a file">
+          <input type="file" id="chatPdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain,.md,text/markdown" hidden>📎
         </label>
         <div class="emoji-wrap">
           <button type="button" id="emojiBtn" class="mic" aria-label="Add an emoji" aria-expanded="false" title="Add an emoji">🙂</button>
@@ -61,6 +61,7 @@
       <div class="chat-actions">
         <button id="newChat" class="link" type="button">New chat</button>
         <button id="historyBtn" class="link" type="button" aria-expanded="false" aria-controls="history">🕘 Chat history</button>
+        <button id="exportChat" class="link" type="button" title="Download this chat as a Markdown file">⬇ Export chat</button>
       </div>
       <div id="history" class="history" hidden>
         <h2>Your chats</h2>
@@ -72,10 +73,10 @@
     <!-- DOCUMENTS -->
     <section id="docs" class="panel">
       <label id="drop" class="drop">
-        <input type="file" id="pdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <input type="file" id="pdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain,.md,text/markdown" hidden>
         <div class="drop-icon">📄</div>
         <b>Drop a PDF here or click to choose</b>
-        <span>Notes, resumes, policies, books… (PDF or Word .docx, up to 20 MB)</span>
+        <span>Notes, resumes, policies, books… PDF (even scanned), Word .docx, .txt or .md, up to 20 MB. Only you can see your files.</span>
       </label>
       <div id="uploading" class="note" hidden>Reading and indexing your PDF…</div>
       <h2>Your documents</h2>
@@ -124,7 +125,18 @@
     </div>
   </div>
 
-  <footer>MiTu AI · Spring Boot + Gemini · RAG with page citations</footer>
+  <section id="statsPanel" class="stats" hidden aria-label="Under the hood">
+    <h2>📊 Under the hood <small>live from the server's Micrometer metrics, refreshed every 5 s</small></h2>
+    <div id="statsGrid" class="stats-grid"></div>
+    <p class="stats-note">Hybrid search (BM25 + embeddings, Reciprocal Rank Fusion) · MMR re-ranking · answers streamed over
+      Server-Sent Events · retries with backoff and a circuit breaker · private workspaces ·
+      <a href="/swagger-ui.html" target="_blank" rel="noopener">REST API docs (Swagger)</a> ·
+      <a href="/actuator/health" target="_blank" rel="noopener">health check</a></p>
+  </section>
+
+  <footer>MiTu AI · Spring Boot + Gemini · RAG with page citations ·
+    <button id="statsBtn" class="link" type="button" aria-expanded="false" aria-controls="statsPanel">📊 Under the hood</button> ·
+    <a href="/swagger-ui.html" target="_blank" rel="noopener">API docs</a></footer>
   <script src="app.js"></script>
 </body>
 </html>

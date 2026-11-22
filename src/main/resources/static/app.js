@@ -6,6 +6,18 @@ const store = {
   remove(k) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
 
+/* Your private workspace: a random id kept in this browser and sent with every API call
+   (X-Mitu-User header). The server only shows, searches and opens this id's documents. */
+const userId = store.get('mitu-user') || newId();
+store.set('mitu-user', userId);
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) => {
+  if (typeof url === 'string' && url.startsWith('/api/')) {
+    opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Mitu-User': userId } };
+  }
+  return nativeFetch(url, opts);
+};
+
 // ---------- theme (light / dark / device) ----------
 const themeBtn = $('#theme');
 const savedTheme = store.get('mitu-theme');
@@ -76,7 +88,9 @@ async function api(url, options = {}) {
 // ---------- chat ----------
 let sessionId = store.get('mitu-session') || newId();
 store.set('mitu-session', sessionId);
-function newId() { return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())); }
+function newId() {
+  return crypto.randomUUID ? crypto.randomUUID() : 'u' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function markdown(text) {
@@ -227,8 +241,64 @@ $('#historyList').addEventListener('click', (e) => {
   }
 });
 
-/* Shows the answer's text appearing word by word, then swaps in the formatted version.
-   It only takes about a second, so it feels live without a streaming server. */
+/* Streams an answer: the server sends Server-Sent Events while the AI writes ("token" events with new
+   text), then one "done" event with the full reply and its sources. EventSource only does GET, so the
+   stream is read from fetch() by hand. */
+async function streamAsk(question, bubble) {
+  let res;
+  try {
+    res = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ question, sessionId }),
+    });
+  } catch (e) {
+    throw networkError(e);
+  }
+  if (!res.ok || !res.body || !(res.headers.get('Content-Type') || '').includes('event-stream')) {
+    const text = await res.text().catch(() => '');
+    let d = null;
+    try { d = JSON.parse(text); } catch { /* not JSON */ }
+    if (d && d.message) throw new Error(d.message);
+    if ([502, 503, 504].includes(res.status)) throw new Error('MiTu is waking up or updating. Please try again in about a minute.');
+    throw new Error(`Something went wrong (error ${res.status}). Please try again.`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '', text = '', live = null, done = null;
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let cut;
+    while ((cut = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, cut);
+      buf = buf.slice(cut + 2);
+      let event = 'message', data = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).replace(/^ /, '');
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data);
+      if (event === 'token') {
+        text += payload.t;
+        if (!live) { bubble.innerHTML = '<p class="live"></p>'; live = bubble.firstChild; }
+        live.textContent = /^\W*IMAGE\W*:/i.test(text) ? '🎨 Painting your picture…' : text;
+        $('#messages').scrollTop = $('#messages').scrollHeight;
+      } else if (event === 'done') {
+        done = payload;
+      } else if (event === 'error') {
+        throw new Error(payload.message);
+      }
+    }
+  }
+  if (!done) throw new Error(UNREACHABLE_TEXT);
+  done.streamed = !!live;
+  return done;
+}
+
+/* Answers that didn't stream (offline mode) still appear word by word for about a second. */
 function reveal(bubble, text) {
   return new Promise((resolve) => {
     const plain = document.createElement('p');
@@ -251,17 +321,19 @@ async function ask(question) {
   const typing = addMsg('bot', '<span class="typing"><span></span><span></span><span></span></span>', false);
   $('#send').disabled = true;
   try {
-    const data = await api('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, sessionId }),
-    });
     const bubble = typing.querySelector('.bubble');
-    if (data.answer.length < 4000) await reveal(bubble, data.answer);
+    const data = await streamAsk(question, bubble);
+    if (!data.streamed && data.answer.length < 4000) await reveal(bubble, data.answer);
     let html = markdown(data.answer);
     if (data.sources?.length) {
       html += '<div class="sources">' + data.sources
-        .map((s) => `<span class="source" title="${esc(s.snippet)}">[${s.n}] ${esc(s.document)} · p.${s.page}</span>`)
+        .map((s) => {
+          const label = `[${s.n}] ${esc(s.document)} · p.${s.page}`;
+          if (!s.docId) return `<span class="source" title="${esc(s.snippet)}">${label}</span>`;
+          const page = /\.pdf$/i.test(s.document) ? '#page=' + s.page : '';
+          const href = `/api/documents/${encodeURIComponent(s.docId)}/file?u=${encodeURIComponent(userId)}${page}`;
+          return `<a class="source" href="${href}" target="_blank" rel="noopener" title="${esc(s.snippet)}\n\nTap to open the file at this page">${label} ↗</a>`;
+        })
         .join('') + '</div>';
     }
     if (data.image) {
@@ -281,6 +353,11 @@ async function ask(question) {
       image: 'Picture made with AI (free: Pollinations.ai)',
       offline: 'Offline answer: best matching passages',
     };
+    html += `<div class="acts" data-mode="${esc(data.mode)}">
+      <button type="button" class="act" data-act="copy" title="Copy this answer">📋 Copy</button>
+      <button type="button" class="act" data-act="up" aria-label="Good answer" title="Good answer">👍</button>
+      <button type="button" class="act" data-act="down" aria-label="Bad answer" title="Bad answer">👎</button>
+    </div>`;
     html += `<span class="mode">${label[data.mode] || ''}</span>`;
     bubble.innerHTML = html;
     saveMsg('bot', html);
@@ -297,6 +374,59 @@ async function ask(question) {
     $('#messages').scrollTop = $('#messages').scrollHeight;
   }
 }
+
+/* Copy an answer, or rate it 👍 / 👎 (counted on the server, shown in "Under the hood"). */
+$('#messages').addEventListener('click', async (e) => {
+  const b = e.target.closest('.act');
+  if (!b) return;
+  const bubble = b.closest('.bubble');
+  if (b.dataset.act === 'copy') {
+    const clone = bubble.cloneNode(true);
+    clone.querySelectorAll('.acts, .sources, .mode, .gen, .small-btn').forEach((x) => x.remove());
+    try {
+      await navigator.clipboard.writeText(clone.innerText.trim());
+      b.textContent = '✓ Copied';
+    } catch {
+      b.textContent = 'Copy failed';
+    }
+    setTimeout(() => { b.textContent = '📋 Copy'; }, 1500);
+    return;
+  }
+  fetch('/api/feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vote: b.dataset.act, mode: b.parentElement.dataset.mode }),
+  }).catch(() => {});
+  b.parentElement.querySelectorAll('[data-act=up], [data-act=down]').forEach((x) => { x.disabled = true; });
+  b.classList.add('chosen');
+  b.title = 'Thanks for the feedback!';
+});
+
+/* Suggested questions (after an upload, or in the Documents tab): tap one to ask it. */
+document.addEventListener('click', (e) => {
+  const q = e.target.closest('.qchip');
+  if (!q) return;
+  document.querySelector('.tab[data-tab="chat"]').click();
+  ask(q.textContent);
+});
+
+/* Export the open chat as a Markdown file. */
+function messageText(html) {
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  body.querySelectorAll('.acts, .mode, .gen-busy').forEach((x) => x.remove());
+  return body.textContent.replace(/\s+\n/g, '\n').trim();
+}
+$('#exportChat').addEventListener('click', () => {
+  const chat = loadChats().find((c) => c.id === sessionId);
+  if (!chat || !hasQuestion(chat)) { addMsg('bot', 'Ask me something first, then you can export the chat 🙂', false); return; }
+  const md = `# ${chat.title}\n\n_Exported from MiTu AI on ${new Date().toLocaleString()}_\n\n`
+    + chat.msgs.map((m) => `**${m.who === 'user' ? 'You' : 'MiTu'}:** ${messageText(m.html)}`).join('\n\n') + '\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+  a.download = `mitu-chat-${new Date().toISOString().slice(0, 10)}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
 
 $('#ask').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -374,10 +504,15 @@ async function loadDocs() {
     list.innerHTML = '';
     for (const d of docs) {
       const li = document.createElement('li');
-      li.innerHTML = `<span>📄</span><span class="doc-name" title="${esc(d.name)}">${esc(d.name)}</span>
-        <span class="doc-meta">${d.pages} pages · ${d.chunks} chunks</span>
-        <span class="badge">${d.smartSearch ? 'AI search' : 'Keyword search'}</span>
-        <button class="icon-btn" title="Remove">✕</button>`;
+      const open = `/api/documents/${encodeURIComponent(d.id)}/file?u=${encodeURIComponent(userId)}`;
+      li.innerHTML = `<span>📄</span><a class="doc-name" href="${open}" target="_blank" rel="noopener" title="Open ${esc(d.name)}">${esc(d.name)}</a>
+        <span class="doc-meta">${d.pages} page${d.pages === 1 ? '' : 's'} · ${d.chunks} chunk${d.chunks === 1 ? "" : "s"}</span>
+        <span class="badge">${d.smartSearch ? 'Hybrid AI search' : 'Keyword search'}${d.ocr ? ' · OCR' : ''}</span>
+        <button class="icon-btn" title="Remove">✕</button>
+        ${d.summary || d.questions?.length ? `<div class="doc-extra">
+          ${d.summary ? `<p class="summary">${esc(d.summary)}</p>` : ''}
+          ${questionChips(d.questions)}
+        </div>` : ''}`;
       li.querySelector('button').addEventListener('click', async () => {
         if (!confirm(`Remove "${d.name}" from MiTu?`)) return;
         await fetch(`/api/documents/${d.id}`, { method: 'DELETE' });
@@ -394,26 +529,69 @@ async function loadDocs() {
 async function uploadPdf(file, fromChat = false) {
   if (!file) return;
   const note = (t) => { $('#uploading').hidden = false; $('#uploading').textContent = t; };
-  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
-    const msg = 'Please choose a PDF file.';
+  if (!/\.(pdf|docx|txt|md)$/i.test(file.name)) {
+    const msg = 'Please choose a PDF, Word (.docx), .txt or .md file.';
     fromChat ? addMsg('bot', '⚠ ' + msg) : note('⚠ ' + msg);
     return;
   }
   const status = fromChat ? addMsg('bot', `📄 Reading <b>${esc(file.name)}</b>…`) : null;
-  note(`Reading and indexing "${file.name}"…`);
+  note(`Reading and indexing "${file.name}"… (scanned PDFs take a little longer)`);
   const form = new FormData();
   form.append('file', file);
   try {
-    const data = await api('/api/documents', { method: 'POST', body: form });
-    const done = `✅ "${data.name}" is ready: ${data.pages} page${data.pages === 1 ? '' : 's'}, ${data.chunks} chunks.`;
+    const res = await api('/api/documents', { method: 'POST', body: form });
+    const data = res.document;
+    const done = res.duplicate
+      ? `✅ "${data.name}" was already uploaded, so it's ready straight away.`
+      : `✅ "${data.name}" is ready: ${data.pages} page${data.pages === 1 ? '' : 's'}, ${data.chunks} chunk${data.chunks === 1 ? "" : "s"}${data.ocr ? ' (scanned pages read with AI OCR)' : ''}.`;
     note(done + ' Ask about it in Chat.');
-    if (status) status.querySelector('.bubble').innerHTML = esc(done) + ' Ask me anything about it 👇';
+    if (status) {
+      status.querySelector('.bubble').innerHTML = esc(done)
+        + (data.summary ? `<p class="summary">${esc(data.summary)}</p>` : '')
+        + (data.questions?.length ? '<p class="h">Try asking:</p>' + questionChips(data.questions) : ' Ask me anything about it 👇');
+    }
     loadDocs();
   } catch (e) {
     note('⚠ ' + e.message);
     if (status) status.querySelector('.bubble').textContent = '⚠ ' + e.message;
   }
 }
+function questionChips(qs) {
+  return qs?.length ? '<div class="qchips">' + qs.map((q) => `<button type="button" class="qchip">${esc(q)}</button>`).join('') + '</div>' : '';
+}
+
+// ---------- under the hood: live stats ----------
+let statsTimer = null;
+async function loadStats() {
+  try {
+    const s = await api('/api/stats');
+    const tile = (n, label) => `<div class="tile"><b>${n}</b><span>${label}</span></div>`;
+    $('#statsGrid').innerHTML = [
+      tile(s.questions, 'questions answered'),
+      tile(s.avgAnswerMs ? (s.avgAnswerMs / 1000).toFixed(1) + ' s' : '–', 'average answer time'),
+      tile(s.cacheHitRate + '%', 'question embeddings from cache'),
+      tile(`👍 ${s.thumbsUp} · 👎 ${s.thumbsDown}`, 'answer ratings'),
+      tile(s.documents, 'documents indexed (all visitors)'),
+      tile(s.uptimeMinutes + ' min', 'server uptime'),
+      tile('Java ' + s.javaVersion, 'virtual threads'),
+      tile(!s.aiOn ? 'Offline' : s.breakerOpen ? 'Resting' : 'Healthy', 'AI circuit breaker'),
+    ].join('');
+  } catch (e) {
+    $('#statsGrid').textContent = '⚠ ' + e.message;
+  }
+}
+$('#statsBtn').addEventListener('click', () => {
+  const panel = $('#statsPanel');
+  panel.hidden = !panel.hidden;
+  $('#statsBtn').setAttribute('aria-expanded', String(!panel.hidden));
+  clearInterval(statsTimer);
+  if (!panel.hidden) {
+    loadStats();
+    statsTimer = setInterval(loadStats, 5000);
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
 // Reset each input after use, so choosing the same file again still uploads it.
 $('#pdf').addEventListener('change', (e) => { uploadPdf(e.target.files[0]); e.target.value = ''; });
 $('#chatPdf').addEventListener('change', (e) => { uploadPdf(e.target.files[0], true); e.target.value = ''; });
