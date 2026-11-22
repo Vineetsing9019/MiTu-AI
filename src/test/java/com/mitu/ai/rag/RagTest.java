@@ -93,9 +93,9 @@ class RagTest {
     @Test
     void uploadedPdfIsSearchableOfflineWithPageNumbers(@TempDir Path dir) throws Exception {
         DocumentService docs = new DocumentService(offlineAi, new VectorStore(dir.resolve("index.json"), json));
-        DocumentInfo info = docs.addPdf("policy.pdf", pdf(
+        DocumentInfo info = docs.add("u1", "policy.pdf", pdf(
                 "Welcome to the company handbook.",
-                "Employees get 24 days of paid leave every year."));
+                "Employees get 24 days of paid leave every year.")).document();
         assertThat(info.pages()).isEqualTo(2);
         assertThat(info.smartSearch()).isFalse();
 
@@ -109,7 +109,7 @@ class RagTest {
         VectorStore reloaded = new VectorStore(dir.resolve("index.json"), json);
         assertThat(reloaded.documents()).extracting(DocumentInfo::name).containsExactly("policy.pdf");
         // Uploading the same file again replaces it.
-        DocumentInfo again = docs.addPdf("policy.pdf", pdf("Welcome.", "Employees get 24 days of paid leave every year."));
+        DocumentInfo again = docs.add("u1", "policy.pdf", pdf("Welcome.", "Employees get 24 days of paid leave every year.")).document();
         assertThat(docs.list()).extracting(DocumentInfo::id).containsExactly(again.id());
         info = again;
         assertThat(docs.delete(info.id())).isTrue();
@@ -119,7 +119,7 @@ class RagTest {
     @Test
     void emptyPdfIsRefused() throws Exception {
         DocumentService docs = new DocumentService(offlineAi, new VectorStore(null, json));
-        assertThatThrownBy(() -> docs.addPdf("blank.pdf", pdf("")))
+        assertThatThrownBy(() -> docs.add("u1", "blank.pdf", pdf("")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("no readable text");
     }
