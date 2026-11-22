@@ -1,45 +1,98 @@
 package com.mitu.ai.web;
 
 import com.mitu.ai.ai.AiException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.io.IOException;
-import java.util.Map;
 
-/** Turns errors into short JSON messages the web page can show. */
+/**
+ * Turns every error into an RFC 7807 "problem details" JSON body ({@code application/problem+json}):
+ * {@code type, title, status, detail}, plus {@code message} (a sentence the web page shows as is) and
+ * {@code requestId} (to find the log lines). Unexpected errors never leak a stack trace.
+ */
 @RestControllerAdvice
-public class ErrorHandler {
+public class ErrorHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ErrorHandler.class);
+
+    static ProblemDetail problem(HttpStatusCode status, String message) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(status, message);
+        p.setProperty("message", message);
+        String id = MDC.get(RequestIdFilter.MDC_KEY);
+        if (id != null) p.setProperty("requestId", id);
+        return p;
+    }
 
     @ExceptionHandler(AiException.class)
-    public ResponseEntity<Map<String, Object>> ai(AiException e) {
+    public ProblemDetail ai(AiException e) {
         boolean offline = "offline".equals(e.getMessage());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
-                "message", offline ? "AI image model is off (no API key). Using MiTu's offline filter." : e.getMessage(),
-                "offline", offline));
+        ProblemDetail p = problem(HttpStatus.SERVICE_UNAVAILABLE,
+                offline ? "AI image model is off (no API key). Using MiTu's offline filter." : e.getMessage());
+        p.setTitle("AI unavailable");
+        p.setProperty("offline", offline);
+        return p;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> bad(IllegalArgumentException e) {
-        return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-    }
-
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> invalid(MethodArgumentNotValidException e) {
-        return ResponseEntity.badRequest().body(Map.of("message", "Please type a question (up to 2000 characters)."));
-    }
-
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<Map<String, Object>> tooBig(MaxUploadSizeExceededException e) {
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of("message", "That file is too big (20 MB max)."));
+    public ProblemDetail bad(IllegalArgumentException e) {
+        ProblemDetail p = problem(HttpStatus.BAD_REQUEST, e.getMessage());
+        p.setTitle("Bad request");
+        return p;
     }
 
     @ExceptionHandler(IOException.class)
-    public ResponseEntity<Map<String, Object>> io(IOException e) {
-        return ResponseEntity.badRequest().body(Map.of("message", "Could not read that file. Is it a valid PDF?"));
+    public ProblemDetail io(IOException e) {
+        ProblemDetail p = problem(HttpStatus.BAD_REQUEST, "Could not read that file. Is it a valid PDF or Word file?");
+        p.setTitle("Unreadable file");
+        return p;
+    }
+
+    /** Anything unexpected: logged with the request id, answered without internals. */
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail unexpected(Exception e) {
+        log.error("Unexpected error", e);
+        ProblemDetail p = problem(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong on MiTu's side. Please try again.");
+        p.setTitle("Server error");
+        return p;
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex, HttpHeaders headers,
+                                                                  HttpStatusCode status, WebRequest request) {
+        String field = ex.getFieldError() == null ? "" : ex.getFieldError().getField();
+        String msg = "vote".equals(field) ? "Vote must be up or down." : "Please type a question (up to 2000 characters).";
+        return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, msg));
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex, HttpHeaders headers,
+                                                                          HttpStatusCode status, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(problem(HttpStatus.PAYLOAD_TOO_LARGE, "That file is too big (20 MB max)."));
+    }
+
+    /** Spring's own errors (404, wrong method, bad JSON…) also get a message and request id. */
+    @Override
+    protected ResponseEntity<Object> createResponseEntity(Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        if (body instanceof ProblemDetail p) {
+            if (p.getProperties() == null || !p.getProperties().containsKey("message")) {
+                p.setProperty("message", p.getDetail() != null ? p.getDetail() : "Request failed (" + status.value() + ").");
+            }
+            String id = MDC.get(RequestIdFilter.MDC_KEY);
+            if (id != null) p.setProperty("requestId", id);
+        }
+        return super.createResponseEntity(body, headers, status, request);
     }
 }
