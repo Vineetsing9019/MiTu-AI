@@ -1,6 +1,7 @@
 package com.mitu.ai.rag;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,18 +15,27 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 /**
  * A small in-memory vector database, saved to a JSON file so documents survive a restart.
- * Search uses cosine similarity between embeddings when they exist, and falls back to
- * keyword scoring (TF-IDF style) when MiTu runs without an AI key.
+ *
+ * <p>Search is <b>hybrid</b>: passages are ranked by meaning (cosine similarity of embeddings) and by
+ * keywords (BM25), and the two rankings are merged with <b>Reciprocal Rank Fusion</b>. Meaning search finds
+ * "time off" for "leave"; keyword search finds exact names, codes and numbers that embeddings blur. Then
+ * <b>MMR</b> (maximal marginal relevance) picks passages that are relevant <i>and</i> different from each
+ * other, so the AI doesn't get five copies of the same paragraph. Without embeddings it is BM25 alone.
+ *
+ * <p>Every document belongs to an owner (a visitor's private workspace); searches only see that owner's files.
  */
 public class VectorStore {
 
@@ -35,7 +45,15 @@ public class VectorStore {
             "or", "for", "what", "which", "who", "how", "does", "do", "it", "this", "that", "with", "as", "by", "be",
             "at", "from", "about", "me", "tell", "my", "can", "you", "please", "there");
 
-    /** A chunk with its score for one search. */
+    /** BM25 settings: how fast repeated words stop adding score (k1), and how much long passages are discounted (b). */
+    static final double BM25_K1 = 1.2;
+    static final double BM25_B = 0.75;
+    /** Reciprocal Rank Fusion constant (60 is the value from the original paper). */
+    static final int RRF_K = 60;
+    /** MMR balance: 1.0 = only relevance, 0.0 = only variety. */
+    static final double MMR_LAMBDA = 0.7;
+
+    /** A chunk with its score for one search (cosine similarity when embeddings exist, else the BM25 score). */
     public record Hit(Chunk chunk, double score) {}
 
     record Saved(List<DocumentInfo> docs, List<Chunk> chunks) {}
@@ -48,7 +66,7 @@ public class VectorStore {
     /** file may be null for a store that is never saved (tests). */
     public VectorStore(Path file, ObjectMapper json) {
         this.file = file;
-        this.json = json;
+        this.json = json.copy().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         load();
     }
 
@@ -65,63 +83,197 @@ public class VectorStore {
         return had;
     }
 
+    /** Every document (all owners). */
     public List<DocumentInfo> documents() {
         synchronized (docs) {
             return new ArrayList<>(docs.values());
         }
     }
 
+    /** One owner's documents, oldest first. A null owner means all documents. */
+    public List<DocumentInfo> documents(String owner) {
+        return documents().stream().filter(d -> owner == null || owner.equals(d.owner())).toList();
+    }
+
+    public Optional<DocumentInfo> find(String id) {
+        return Optional.ofNullable(docs.get(id));
+    }
+
+    /** The owner's document with exactly these bytes (same SHA-256), if they uploaded it before. */
+    public Optional<DocumentInfo> findBySha(String owner, String sha256) {
+        if (sha256 == null) return Optional.empty();
+        return documents(owner).stream().filter(d -> sha256.equals(d.sha256())).findFirst();
+    }
+
     /**
-     * The most recently uploaded document's chunks, in reading order (at most {@code max}).
+     * The owner's most recently uploaded document's chunks, in reading order (at most {@code max}).
      * Used when a question is about "it" ("summarise it", "score it") and matches no passage.
      */
-    public List<Hit> latestDocumentChunks(int max) {
-        List<DocumentInfo> all = documents();
+    public List<Hit> latestDocumentChunks(int max, String owner) {
+        List<DocumentInfo> all = documents(owner);
         if (all.isEmpty()) return new ArrayList<>();
         String latest = all.get(all.size() - 1).id();
         return chunks.stream().filter(c -> c.docId().equals(latest)).limit(max).map(c -> new Hit(c, 0)).toList();
+    }
+
+    public List<Hit> latestDocumentChunks(int max) {
+        return latestDocumentChunks(max, null);
     }
 
     public boolean isEmpty() {
         return chunks.isEmpty();
     }
 
-    /** Top {@code k} chunks for a question: by meaning when a query vector is given, else by keywords. */
-    public List<Hit> search(String question, float[] queryVector, int k) {
-        List<Hit> hits = new ArrayList<>();
-        if (queryVector != null) {
-            for (Chunk c : chunks) {
-                if (c.vector() != null && c.vector().length == queryVector.length) {
-                    hits.add(new Hit(c, cosine(queryVector, c.vector())));
-                }
-            }
-        }
-        if (hits.isEmpty()) hits = keywordSearch(question);
-        hits.sort(Comparator.comparingDouble(Hit::score).reversed());
-        return hits.stream().filter(h -> h.score() > 0).limit(k).toList();
+    public boolean isEmpty(String owner) {
+        return documents(owner).isEmpty();
     }
 
-    private List<Hit> keywordSearch(String question) {
-        List<String> terms = words(question).stream().filter(w -> !STOP.contains(w)).distinct().toList();
-        if (terms.isEmpty()) return new ArrayList<>();
-        Map<String, Integer> df = new HashMap<>();
-        List<List<String>> chunkWords = new ArrayList<>();
-        for (Chunk c : chunks) {
-            List<String> w = words(c.text());
-            chunkWords.add(w);
-            for (String t : new HashSet<>(w)) df.merge(t, 1, Integer::sum);
+    /** Top {@code k} chunks across all documents (no owner filter, no similarity floor). */
+    public List<Hit> search(String question, float[] queryVector, int k) {
+        return search(question, queryVector, k, null, 0);
+    }
+
+    /**
+     * Top {@code k} chunks of one owner's documents for a question.
+     *
+     * @param queryVector   the question's embedding, or null for keyword search only
+     * @param minSimilarity passages whose meaning is further than this from the question are dropped, unless
+     *                      they are one of the very best keyword matches (an exact name or code)
+     */
+    public List<Hit> search(String question, float[] queryVector, int k, String owner, double minSimilarity) {
+        Set<String> allowed = new HashSet<>();
+        documents(owner).forEach(d -> allowed.add(d.id()));
+        List<Chunk> pool = chunks.stream().filter(c -> owner == null || allowed.contains(c.docId())).toList();
+        if (pool.isEmpty()) return List.of();
+
+        List<Hit> keyword = bm25(question, pool);
+        boolean vectors = queryVector != null
+                && pool.stream().anyMatch(c -> c.vector() != null && c.vector().length == queryVector.length);
+        if (!vectors) return keyword.stream().limit(k).toList();
+
+        // 1. Rank by meaning.
+        Map<Chunk, Double> cosine = new IdentityHashMap<>();
+        List<Chunk> byMeaning = new ArrayList<>();
+        for (Chunk c : pool) {
+            if (c.vector() != null && c.vector().length == queryVector.length) {
+                cosine.put(c, cosine(queryVector, c.vector()));
+                byMeaning.add(c);
+            }
         }
-        int n = Math.max(1, chunks.size());
+        byMeaning.sort(Comparator.comparingDouble((Chunk c) -> cosine.get(c)).reversed());
+
+        // 2. Merge with the keyword ranking: Reciprocal Rank Fusion, score = sum of 1 / (60 + rank).
+        Map<Chunk, Double> fused = new IdentityHashMap<>();
+        for (int r = 0; r < Math.min(50, byMeaning.size()); r++) fused.merge(byMeaning.get(r), 1.0 / (RRF_K + r + 1), Double::sum);
+        Map<Chunk, Integer> keywordRank = new IdentityHashMap<>();
+        for (int r = 0; r < Math.min(50, keyword.size()); r++) {
+            fused.merge(keyword.get(r).chunk(), 1.0 / (RRF_K + r + 1), Double::sum);
+            keywordRank.put(keyword.get(r).chunk(), r);
+        }
+
+        // 3. Keep only passages that are really about the question: close in meaning, or one of the best
+        //    keyword matches that is nearly as close, or the only passage containing a rare question word
+        //    (a code like "E4012" or a name): exactly what embeddings blur and keywords catch.
+        Set<Chunk> rare = rareWordMatches(question, pool);
+        List<Chunk> candidates = fused.keySet().stream()
+                .filter(c -> {
+                    double cos = cosine.getOrDefault(c, 0.0);
+                    boolean topKeyword = keywordRank.getOrDefault(c, 99) < 3;
+                    return rare.contains(c)
+                            || (cos > 0 && (cos >= minSimilarity || (topKeyword && cos >= minSimilarity - 0.1)));
+                })
+                .sorted(Comparator.comparingDouble((Chunk c) -> fused.get(c)).reversed())
+                .limit(Math.max(k * 3L, 10))
+                .toList();
+
+        // 4. MMR: relevant and varied.
+        return mmr(candidates, fused, k).stream().map(c -> new Hit(c, cosine.getOrDefault(c, 0.0))).toList();
+    }
+
+    /**
+     * Passages that are the only one to contain a distinctive question word: at least 4 characters with a
+     * digit in it (codes, IDs, years like "E4012", "INV-2291") or at least 6 letters (names, terms).
+     */
+    static Set<Chunk> rareWordMatches(String question, List<Chunk> pool) {
+        Set<Chunk> out = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        if (pool.size() < 2) return out;
+        for (String t : new HashSet<>(words(question))) {
+            boolean distinctive = !STOP.contains(t) && (t.length() >= 6 || (t.length() >= 4 && t.matches(".*\\d.*")));
+            if (!distinctive) continue;
+            Chunk only = null;
+            int count = 0;
+            for (Chunk c : pool) {
+                if (words(c.text()).contains(t)) {
+                    only = c;
+                    if (++count > 1) break;
+                }
+            }
+            if (count == 1) out.add(only);
+        }
+        return out;
+    }
+
+    /** Maximal marginal relevance: each pick balances its relevance against how much it repeats earlier picks. */
+    static List<Chunk> mmr(List<Chunk> candidates, Map<Chunk, Double> relevance, int k) {
+        if (candidates.isEmpty()) return List.of();
+        double top = candidates.stream().mapToDouble(relevance::get).max().orElse(1);
+        List<Chunk> left = new ArrayList<>(candidates);
+        List<Chunk> picked = new ArrayList<>();
+        while (picked.size() < k && !left.isEmpty()) {
+            Chunk best = left.get(0);
+            double bestScore = Double.NEGATIVE_INFINITY;
+            for (Chunk c : left) {
+                double rel = relevance.get(c) / top;
+                double repeat = 0;
+                for (Chunk p : picked) {
+                    if (c.vector() != null && p.vector() != null) repeat = Math.max(repeat, cosine(c.vector(), p.vector()));
+                }
+                double score = MMR_LAMBDA * rel - (1 - MMR_LAMBDA) * repeat;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = c;
+                }
+            }
+            picked.add(best);
+            left.remove(best);
+        }
+        return picked;
+    }
+
+    /** BM25 keyword ranking (best first, only passages that contain at least one question word). */
+    static List<Hit> bm25(String question, List<Chunk> pool) {
+        List<String> terms = words(question).stream().filter(w -> !STOP.contains(w)).distinct().toList();
+        if (terms.isEmpty() || pool.isEmpty()) return List.of();
+        Map<String, Integer> df = new HashMap<>();
+        List<Map<String, Integer>> tfs = new ArrayList<>();
+        List<Integer> lengths = new ArrayList<>();
+        long totalLength = 0;
+        for (Chunk c : pool) {
+            Map<String, Integer> tf = new HashMap<>();
+            List<String> w = words(c.text());
+            totalLength += w.size();
+            lengths.add(w.size());
+            w.forEach(t -> tf.merge(t, 1, Integer::sum));
+            tfs.add(tf);
+            tf.keySet().forEach(t -> df.merge(t, 1, Integer::sum));
+        }
+        int n = pool.size();
+        double avgLength = Math.max(1, (double) totalLength / n);
         List<Hit> hits = new ArrayList<>();
-        for (int i = 0; i < chunks.size(); i++) {
-            List<String> w = chunkWords.get(i);
+        for (int i = 0; i < n; i++) {
+            Map<String, Integer> tf = tfs.get(i);
+            int length = lengths.get(i);
             double score = 0;
             for (String t : terms) {
-                long tf = w.stream().filter(t::equals).count();
-                if (tf > 0) score += (1 + Math.log(tf)) * Math.log(1.0 + (double) n / df.getOrDefault(t, 1));
+                int f = tf.getOrDefault(t, 0);
+                if (f == 0) continue;
+                int d = df.get(t);
+                double idf = Math.log(1 + (n - d + 0.5) / (d + 0.5));
+                score += idf * f * (BM25_K1 + 1) / (f + BM25_K1 * (1 - BM25_B + BM25_B * length / avgLength));
             }
-            hits.add(new Hit(chunks.get(i), score / Math.sqrt(Math.max(20, w.size()))));
+            if (score > 0) hits.add(new Hit(pool.get(i), score));
         }
+        hits.sort(Comparator.comparingDouble(Hit::score).reversed());
         return hits;
     }
 
@@ -145,7 +297,7 @@ public class VectorStore {
         if (file == null || !Files.exists(file)) return;
         try {
             Saved s = json.readValue(file.toFile(), new TypeReference<Saved>() {});
-            s.docs().forEach(d -> docs.put(d.id(), d));
+            s.docs().stream().filter(Objects::nonNull).forEach(d -> docs.put(d.id(), d));
             chunks.addAll(s.chunks());
             log.info("Loaded {} documents ({} chunks)", docs.size(), chunks.size());
         } catch (IOException e) {
