@@ -29,6 +29,13 @@ last. The causes, and the fixes:
 - **No more one-minute wake-ups.** Render's free plan sleeps after 15 minutes without visitors; a GitHub
   Actions job (`.github/workflows/keep-awake.yml`) now pings `/api/status` every 10 minutes so the demo stays
   awake (one always-on service fits in Render's 750 free hours a month).
+- **The fastest model first.** Gemini Flash-Lite starts answering in about half a second and has the biggest
+  free quota, so it now answers first; the bigger models take over when it is busy (`GEMINI_CHAT_MODEL` changes the order).
+- **Waits as long as Google says.** A rate-limited model is skipped for the time in Google's own `retryDelay`,
+  or an hour when the quota name says "PerDay". The error used to be cut at 500 characters, before those parts.
+- **Pictures at the free limit.** The free picture service allows one picture every 45 seconds. MiTu used to
+  try 3 times anyway (about 10 s lost, each failing) and describe the photo with Gemini first; now it says
+  "Ready again in about N s" at once, and describes nothing until the service is ready.
 - The message when the AI fails no longer says "Add a Gemini API key" when the key works and is only
   rate-limited.
 - Offline answers appear in about a third of a second instead of a full second.

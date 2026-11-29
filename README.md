@@ -140,7 +140,7 @@ docker run -p 8080:8080 -e GEMINI_API_KEY=your_key_here mitu-ai
 | Variable | Default | What it does |
 |---|---|---|
 | `GEMINI_API_KEY` | *(empty: offline mode)* | Google AI Studio key |
-| `GEMINI_CHAT_MODEL` | `gemini-3.5-flash,gemini-flash-lite-latest,gemini-flash-latest` | Models that write answers, tried in order |
+| `GEMINI_CHAT_MODEL` | `gemini-flash-lite-latest,gemini-3.5-flash,gemini-flash-latest` | Models that write answers, tried in order (fastest first) |
 | `GEMINI_EMBED_MODEL` | `gemini-embedding-001` | Model that makes embeddings |
 | `GEMINI_IMAGE_MODEL` | `gemini-3.1-flash-image,gemini-2.5-flash-image` | Models that redraw photos, tried in order |
 | `MITU_RATE_LIMIT` | `20` | AI requests per visitor per minute |
@@ -179,13 +179,13 @@ Errors are RFC 7807 problem details (`application/problem+json`): `{type, title,
 ./mvnw test
 ```
 
-53 tests, including:
+55 tests, including:
 - **Search:** BM25 ranking, hybrid search finding an exact code that meaning search misses, MMR choosing variety over near-copies, chunking, cosine similarity, citation parsing.
 - **Privacy:** one visitor can't list, search, open or delete another's documents (unit and HTTP level).
 - **The AI client against a fake Gemini server** (JDK `HttpServer` answering in Google's formats): streamed answers piece by piece, a busy model falling through to the next, 250 passages embedded in 3 batch calls, the query cache, a 502 retried, and a dead service tripping the circuit breaker so the next call fails in under 50 ms.
 - **API:** a real PDF going through upload → search → cited answer → restart → delete, duplicates, the SSE stream, RFC 7807 errors with request ids, rate-limit headers, feedback → stats, Swagger and health.
 - **Safety:** document text fenced as data, a document unable to order a picture.
-- **Speed:** the least thinking each model allows, a model that refuses it asked again without it, a rate-limited model skipped on the next question, an instant answer when every model is at its limit, a refused Google Search not blocking plain answers, a used-up daily quota skipped for an hour, and only questions about today's world waiting for the web.
+- **Speed:** the least thinking each model allows, a model that refuses it asked again without it, a rate-limited model skipped on the next question, an instant answer when every model is at its limit, a refused Google Search not blocking plain answers, a used-up daily quota skipped for an hour, Google's own retry wait respected, the picture limit answered at once, and only questions about today's world waiting for the web.
 - **Share and sync:** a shared chat keeps only plain text (no HTML from the browser), bad share ids are not found, and synced chats stay inside their own workspace.
 
 GitHub Actions runs them, builds the Docker image and publishes the **JaCoCo coverage report** on every push (`target/site/jacoco/index.html` locally after `./mvnw verify`).

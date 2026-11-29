@@ -159,4 +159,33 @@ class SpeedTest {
         assertThat(ChatService.needsWeb("Who is the current Prime Minister of India?")).isTrue();
         assertThat(ChatService.needsWeb("Who won the last IPL final?")).isTrue();
     }
+
+    @Test
+    void aLimitedModelWaitsAsLongAsGoogleSays() {
+        String perDay = "{\"error\":{\"code\":429,\"details\":[{\"violations\":[{\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\"}]},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"20s\"}]}}";
+        String perMinute = "{\"error\":{\"code\":429,\"details\":[{\"violations\":[{\"quotaId\":\"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\"}]},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"37.5s\"}]}}";
+        assertThat(GeminiClient.limitWaitMs(perDay)).isEqualTo(3_600_000); // daily quota used up: an hour
+        assertThat(GeminiClient.limitWaitMs(perMinute)).isEqualTo(38_000); // Google's own wait, plus a second
+        assertThat(GeminiClient.limitWaitMs("{\"error\":{\"code\":429}}")).isEqualTo(60_000); // nothing said: a minute
+    }
+
+    @Test
+    void thePictureLimitIsAnsweredAtOnceWithTheWait() {
+        assertThat(FreeImageClient.retryAfterSeconds("Free limit reached: 1 image every 45 seconds per IP. Retry after 18s")).isEqualTo(18);
+        assertThat(FreeImageClient.retryAfterSeconds("busy")).isEqualTo(45);
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(5_000_000);
+        FreeImageClient images = new FreeImageClient();
+        images.clock = now::get;
+        images.checkReady(); // nothing made yet: ready
+        try {
+            var f = FreeImageClient.class.getDeclaredField("nextAllowedAt");
+            f.setAccessible(true);
+            f.setLong(images, now.get() + 18_000); // as after "Retry after 18s"
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        assertThatThrownBy(images::checkReady).isInstanceOf(AiException.class).hasMessageContaining("Ready again in about 18 s");
+        now.addAndGet(18_000);
+        images.checkReady(); // free again
+    }
 }

@@ -88,6 +88,7 @@ public class ArtService {
                 paidOffUntil = System.currentTimeMillis() + PAID_RETRY_MS;
             }
         }
+        freeImages.checkReady(); // the free picture service is still waiting: say so before using the AI
         String scene = ai.describeImage(photo, mime, DESCRIBE);
         return new Result(freeImages.generate(freePrompt(style, scene), 768, 768), "free");
     }

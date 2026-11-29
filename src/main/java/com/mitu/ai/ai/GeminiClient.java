@@ -371,13 +371,28 @@ public class GeminiClient {
 
     private void coolDown(String key, AiException e) {
         long ms = switch (e.status) {
-            // A daily quota that is used up ("...PerDay..." in Google's error) comes back much later than a per-minute one.
-            case 429 -> e.detail.contains("PerDay") ? 3_600_000 : 60_000;
+            case 429 -> limitWaitMs(e.detail);
             case 503 -> 20_000;
             case 404 -> 3_600_000;
             default -> 0;
         };
-        if (ms > 0) coolingUntil.put(key, clock.getAsLong() + ms);
+        if (ms > 0) {
+            coolingUntil.put(key, clock.getAsLong() + ms);
+            log.info("{} skipped for {} s ({})", key, ms / 1000, e.status);
+        }
+    }
+
+    private static final java.util.regex.Pattern RETRY_DELAY = java.util.regex.Pattern.compile("\"retryDelay\"\\s*:\\s*\"(\\d+)(?:\\.\\d+)?s\"");
+
+    /**
+     * How long a rate-limited model is skipped: an hour when its daily quota is used up ("PerDay" in the
+     * quota name), else the wait Google itself asks for ("retryDelay": "37s"), else a minute.
+     */
+    static long limitWaitMs(String detail) {
+        if (detail.contains("PerDay")) return 3_600_000;
+        java.util.regex.Matcher m = RETRY_DELAY.matcher(detail);
+        if (m.find()) return Math.min(3_600_000, Math.max(5_000, (Long.parseLong(m.group(1)) + 1) * 1000));
+        return 60_000;
     }
 
     List<String> usable(String models) {
@@ -515,7 +530,8 @@ public class GeminiClient {
             case 429 -> "Free AI limit reached. Wait a minute and try again.";
             default -> "The AI service is busy. Please try again.";
         };
-        return new AiException(why, status, body == null ? "" : body.substring(0, Math.min(500, body.length())));
+        // The whole error (up to 4000 characters): Google names the quota and the wait near the end.
+        return new AiException(why, status, body == null ? "" : body.substring(0, Math.min(4000, body.length())));
     }
 
     // ---- circuit breaker ----
