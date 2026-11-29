@@ -22,6 +22,10 @@ last. The causes, and the fixes:
 - **No long hangs at the free limit.** When every model has just said "limit reached" (429), MiTu answers at
   once ("ask again in about a minute") instead of waiting; Google once held such a request for 100 seconds.
   Google must also start a streamed answer within 25 s (was 120 s), or the next model gets a turn.
+- **A refused Google Search no longer blocks the model.** Search, plain answers and pictures have separate
+  cooldowns: on the free key Search is refused (429) while plain answers still work, and that refusal used
+  to cool every model down for a minute. A used-up *daily* quota ("PerDay" in Google's error) is skipped for
+  an hour instead of being retried every minute. Web lookups get 4 s (Wikipedia and News took about 3 s from Render).
 - The message when the AI fails no longer says "Add a Gemini API key" when the key works and is only
   rate-limited.
 - Offline answers appear in about a third of a second instead of a full second.

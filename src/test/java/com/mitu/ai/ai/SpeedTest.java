@@ -53,6 +53,10 @@ class SpeedTest {
             send(ex, 400, "{\"error\":{\"code\":400,\"message\":\"Thinking is not supported for this model.\"}}");
         } else if (path.contains("limited-model") && limited.getAndIncrement() == 0) {
             send(ex, 429, "{\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}");
+        } else if (path.contains("search-model") && body.contains("google_search")) {
+            send(ex, 429, "{\"error\":{\"code\":429,\"message\":\"Search grounding quota exceeded\"}}"); // plain answers still work
+        } else if (path.contains("daily-model")) {
+            send(ex, 429, "{\"error\":{\"code\":429,\"message\":\"Quota exceeded\",\"details\":[{\"violations\":[{\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\"}]}]}}");
         } else {
             send(ex, 200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello!\"}]}}]}");
         }
@@ -120,6 +124,29 @@ class SpeedTest {
                 .hasMessageContaining("free AI limit");
         assertThat(calls).isEmpty(); // Google wasn't asked again (it once held such a request for 100 s)
         assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(200);
+    }
+
+    @Test
+    void aRefusedGoogleSearchDoesNotBlockPlainAnswers() {
+        GeminiClient ai = client("search-model");
+        List<GeminiClient.Turn> q = List.of(new GeminiClient.Turn("user", "who is the current PM?"));
+        assertThatThrownBy(() -> ai.generate("system", q, true)).isInstanceOf(AiException.class); // search: 429
+        calls.clear();
+        assertThat(ai.generate("system", q, false).text()).isEqualTo("Hello!"); // the same model still answers
+        assertThat(calls).hasSize(1);
+    }
+
+    @Test
+    void aUsedUpDailyQuotaIsSkippedForAnHourNotAMinute() {
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+        GeminiClient ai = client("daily-model,good-model");
+        ai.clock = now::get;
+        List<GeminiClient.Turn> hi = List.of(new GeminiClient.Turn("user", "hi"));
+        assertThat(ai.generate("system", hi)).isEqualTo("Hello!"); // daily-model 429 (per day), good-model answers
+        now.addAndGet(2 * 60_000); // two minutes later: a per-minute limit would be over
+        assertThat(ai.usable("daily-model,good-model")).containsExactly("good-model");
+        now.addAndGet(60 * 60_000); // an hour later it is tried again
+        assertThat(ai.usable("daily-model,good-model")).containsExactly("daily-model", "good-model");
     }
 
     @Test

@@ -273,7 +273,7 @@ public class ChatService {
     }
 
     /** The most a question waits for Wikipedia and Google News; slower pages are left out. */
-    static final long WEB_BUDGET_MS = 2_500;
+    static final long WEB_BUDGET_MS = 4_000; // Wikipedia + News took about 3 s from Render
     private static final long WEB_CACHE_MS = 10 * 60 * 1000;
     private final java.util.concurrent.ExecutorService lookups = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
     private record CachedWeb(WebContext ctx, long at) {}

@@ -286,12 +286,13 @@ public class GeminiClient {
      */
     JsonNode postWithFallback(String models, String method, ObjectNode body) {
         AiException last = null;
-        for (String model : usable(models)) {
+        String lane = lane(body);
+        for (String model : usable(models, lane)) {
             try {
                 return withThinkingRetry(model, body, b -> post(model + method, b));
             } catch (AiException e) {
                 last = e;
-                coolDown(model, e.status);
+                coolDown(model + lane, e);
                 if (!fallThrough(e.status)) throw e;
             }
         }
@@ -300,7 +301,8 @@ public class GeminiClient {
 
     private Answer streamWithFallback(String models, ObjectNode body, Consumer<String> onToken) {
         AiException last = null;
-        for (String model : usable(models)) {
+        String lane = lane(body);
+        for (String model : usable(models, lane)) {
             boolean[] started = {false};
             try {
                 Answer a = withThinkingRetry(model, body, b -> stream(model, b, t -> {
@@ -311,7 +313,7 @@ public class GeminiClient {
                 return a;
             } catch (AiException e) {
                 last = e;
-                coolDown(model, e.status);
+                coolDown(model + lane, e);
                 Trace.mark(model + " failed (" + e.status + ")");
                 if (started[0] || !fallThrough(e.status)) throw e; // half an answer was shown: don't restart on another model
             }
@@ -353,28 +355,44 @@ public class GeminiClient {
         }
     }
 
-    /** A model that is rate-limited (429), busy (503) or gone (404) is skipped for a while. */
+    /**
+     * A model that is rate-limited (429), busy (503) or gone (404) is skipped for a while. Each model has
+     * separate "lanes": plain answers, answers with Google Search, and pictures. On a free key Google Search
+     * is often refused with 429 while plain answers still work, so a refused search must not block the model.
+     */
     private final Map<String, Long> coolingUntil = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private void coolDown(String model, int status) {
-        long ms = switch (status) {
-            case 429 -> 60_000;
+    /** Which quota a request uses: "+search" with Google Search, "+image" for pictures, "" for plain answers. */
+    static String lane(ObjectNode body) {
+        if (body.has("tools")) return "+search";
+        if (body.path("generationConfig").has("responseModalities")) return "+image";
+        return "";
+    }
+
+    private void coolDown(String key, AiException e) {
+        long ms = switch (e.status) {
+            // A daily quota that is used up ("...PerDay..." in Google's error) comes back much later than a per-minute one.
+            case 429 -> e.detail.contains("PerDay") ? 3_600_000 : 60_000;
             case 503 -> 20_000;
             case 404 -> 3_600_000;
             default -> 0;
         };
-        if (ms > 0) coolingUntil.put(model, clock.getAsLong() + ms);
+        if (ms > 0) coolingUntil.put(key, clock.getAsLong() + ms);
     }
 
-    /** The models to try, in order, without the ones cooling down (all of them if every one is). */
     List<String> usable(String models) {
+        return usable(models, "");
+    }
+
+    /** The models to try in a lane, in order, without the ones cooling down. */
+    List<String> usable(String models, String lane) {
         List<String> all = new java.util.ArrayList<>();
         for (String m : models.split(",")) if (!m.isBlank()) all.add(m.trim());
         long now = clock.getAsLong();
-        List<String> ready = all.stream().filter(m -> coolingUntil.getOrDefault(m, 0L) <= now).toList();
-        if (ready.size() < all.size()) Trace.mark("skipped cooling models " + all.stream().filter(m -> !ready.contains(m)).toList());
+        List<String> ready = all.stream().filter(m -> coolingUntil.getOrDefault(m + lane, 0L) <= now).toList();
+        if (ready.size() < all.size()) Trace.mark("skipped cooling models " + all.stream().filter(m -> !ready.contains(m)).toList() + lane);
         // Every model just said "limit reached": answer at once instead of waiting on Google (it held one
-        // request for 100 s). The limit is per minute, so a minute later they are tried again.
+        // request for 100 s). They are tried again when their cooldown ends.
         if (ready.isEmpty() && !all.isEmpty()) throw new AiException("MiTu's free AI limit is reached for a moment. Please ask again in about a minute.", 429);
         return ready;
     }
