@@ -21,55 +21,127 @@
     </div>
     <div class="top-right">
       <div id="status" class="pill">Checking…</div>
-      <button id="theme" class="theme" type="button" aria-label="Switch light or dark mode" title="Light / dark">🌓</button>
+      <button id="theme" class="theme" type="button" aria-label="Switch light or dark mode" title="Light / dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg></button>
     </div>
   </header>
 
   <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="chat" role="tab">💬 Chat</button>
-    <button class="tab" data-tab="docs" role="tab">📄 Documents</button>
-    <button class="tab" data-tab="art" role="tab">🎨 Anime Art</button>
+    <button class="tab active" data-tab="chat" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg> Chat</button>
+    <button class="tab" data-tab="docs" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg> Documents</button>
+    <button class="tab" data-tab="art" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.6-1.3.3-2.2 1.6-2.2H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></svg> Anime Art</button>
   </nav>
 
   <main>
     <!-- CHAT -->
     <section id="chat" class="panel active">
-      <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions">
-        <div class="msg bot">
-          <div class="bubble">Hi, I'm <b>MiTu</b> 👋 Tap <b>📎</b> to attach a PDF, Word or text file (your resume, notes, a policy…), then ask me anything about it. I'll answer and show the page I found it on: tap the source to open that page. Your files are private to you. You can also ask me general questions.</div>
+      <div id="chatLayout" class="chat-layout">
+        <!-- Chats: a side panel on a wide screen, a slide-in drawer on a phone. -->
+        <aside id="history" class="history" aria-label="Your chats">
+          <div class="history-head">
+            <h2>Chats</h2>
+            <button id="closeHistory" class="tool icon-only" type="button" aria-label="Close chats" title="Close">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <input id="historySearch" class="history-search" type="search" placeholder="Search chats" aria-label="Search your chats">
+          <ul id="historyList" class="history-list"></ul>
+          <button id="deviceBtn" class="tool device-btn" type="button">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="13" height="10" rx="2"/><rect x="15" y="9" width="6" height="11" rx="1.5"/><path d="M6 18h7"/></svg>
+            <span>Use on another device</span>
+          </button>
+          <p id="historyNote" class="history-note">Saved in this browser only.</p>
+        </aside>
+        <div id="historyBackdrop" class="backdrop" hidden></div>
+
+        <div class="chat-main">
+          <div class="chat-bar">
+            <button id="historyBtn" class="tool" type="button" aria-expanded="false" aria-controls="history" title="Your chats">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+              <span>Chats</span><span id="historyCount" class="count-badge" hidden></span>
+            </button>
+            <span id="chatTitle" class="chat-title">New chat</span>
+            <button id="newChat" class="tool" type="button" title="Start a new chat (Ctrl+K)">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span>
+            </button>
+            <div class="menu-anchor">
+              <button id="exportChat" class="tool icon-only" type="button" aria-label="Export or share this chat" aria-haspopup="menu" aria-expanded="false" title="Export or share">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+              </button>
+              <div id="exportMenu" class="menu menu-down" role="menu" hidden>
+                <button type="button" class="menu-item" role="menuitem" data-export="share">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+                  <span>Copy share link<small>anyone with the link can read it</small></span>
+                </button>
+                <button type="button" class="menu-item" role="menuitem" data-export="pdf">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg>
+                  <span>Save as PDF<small>a clean printable page</small></span>
+                </button>
+                <button type="button" class="menu-item" role="menuitem" data-export="md">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+                  <span>Download as Markdown<small>.md text file</small></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- First screen of a new chat: a greeting and four ways to start. -->
+          <div id="suggest" class="hero">
+            <div class="hero-logo">M</div>
+            <h2>Hi, I'm MiTu</h2>
+            <p>Ask about your files, or anything else. Attach a PDF, Word or text file with <b>+</b>. Your files stay private to you.</p>
+            <div class="starters">
+              <button type="button" class="starter" data-q="Summarise my document"><b>Summarise</b><span>my document in a few lines</span></button>
+              <button type="button" class="starter" data-q="What are the key points?"><b>Key points</b><span>the main ideas, as a list</span></button>
+              <button type="button" class="starter" data-q="Make 5 interview questions from it"><b>Interview prep</b><span>5 questions from my file</span></button>
+              <button type="button" class="starter" data-q="Draw a cute cat in anime style"><b>Draw</b><span>a cute cat in anime style</span></button>
+            </div>
+          </div>
+
+          <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+          <button id="jump" class="jump" type="button" hidden>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg> Latest
+          </button>
+
+          <div id="attachChip" class="attach-chip" hidden>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg>
+            <span class="attach-text"><b id="attachName"></b><small id="attachState"></small></span>
+            <span class="bar"><span id="attachBar"></span></span>
+            <button type="button" id="attachClose" class="row-tool" aria-label="Hide">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <form id="ask" class="ask">
+            <div class="plus-wrap">
+              <button type="button" id="plusBtn" class="round" aria-label="Add a file or speak" aria-haspopup="menu" aria-expanded="false" title="Add">
+                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <div id="plusMenu" class="menu" role="menu" hidden>
+                <label class="menu-item" role="menuitem" tabindex="0">
+                  <input type="file" id="chatPdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain,.md,text/markdown" hidden>
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3L15 7.5"/></svg>
+                  <span>Attach a file<small>PDF, Word, .txt or .md</small></span>
+                </label>
+                <button type="button" id="mic" class="menu-item" role="menuitem" aria-pressed="false">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                  <span>Speak your question<small>uses your microphone</small></span>
+                </button>
+                <label class="menu-item switch-item" role="menuitemcheckbox">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6"/></svg>
+                  <span>Read answers aloud<small>every new answer</small></span>
+                  <input type="checkbox" id="autoRead" class="switch">
+                </label>
+              </div>
+            </div>
+            <textarea id="question" rows="1" maxlength="2000" placeholder="Ask MiTu anything…" aria-label="Your question"></textarea>
+            <button type="submit" class="round send" id="send" aria-label="Send" title="Send">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </form>
+          <div class="composer-foot">
+            <span>MiTu can make mistakes. Check important details in the source.</span>
+            <span id="count" class="count" aria-live="polite" hidden></span>
+          </div>
         </div>
-      </div>
-      <button id="jump" class="jump" type="button" hidden>↓ Latest</button>
-      <div class="suggest" id="suggest">
-        <button>Summarise my document</button>
-        <button>What are the key points?</button>
-        <button>Make 5 interview questions from it</button>
-        <button>Draw a cute cat in anime style</button>
-        <button>What's in the news in India today?</button>
-      </div>
-      <form id="ask" class="ask">
-        <label class="attach" title="Attach a file (PDF, Word, .txt, .md)" aria-label="Attach a file">
-          <input type="file" id="chatPdf" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain,.md,text/markdown" hidden>📎
-        </label>
-        <div class="emoji-wrap">
-          <button type="button" id="emojiBtn" class="mic" aria-label="Add an emoji" aria-expanded="false" title="Add an emoji">🙂</button>
-          <div id="emojiPanel" class="emoji-panel" hidden role="dialog" aria-label="Emoji picker"></div>
-        </div>
-        <button type="button" id="mic" class="mic" aria-label="Speak your question" aria-pressed="false" title="Speak your question">🎤</button>
-        <textarea id="question" rows="1" maxlength="2000" placeholder="Ask MiTu something… (↑ brings back your last question)" aria-label="Your question"></textarea>
-        <button type="submit" class="primary" id="send">Send</button>
-      </form>
-      <div class="chat-actions">
-        <button id="newChat" class="link" type="button">New chat</button>
-        <button id="historyBtn" class="link" type="button" aria-expanded="false" aria-controls="history">🕘 Chat history</button>
-        <button id="exportChat" class="link" type="button" title="Download this chat as a Markdown file">⬇ Export chat</button>
-        <span id="count" class="count" aria-live="polite" hidden></span>
-      </div>
-      <div id="history" class="history" hidden>
-        <h2>Your chats</h2>
-        <input id="historySearch" class="history-search" type="search" placeholder="Search your chats" aria-label="Search your chats">
-        <ul id="historyList" class="history-list"></ul>
-        <p class="history-note">Saved in this browser only. Tap a chat to open it and carry on where you left off.</p>
       </div>
     </section>
 
@@ -137,9 +209,39 @@
       <a href="/actuator/health" target="_blank" rel="noopener">health check</a></p>
   </section>
 
+  <div id="dialog" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+    <div class="dialog-box">
+      <h2 id="dialogTitle">Are you sure?</h2>
+      <p id="dialogText"></p>
+      <div class="dialog-actions">
+        <button type="button" id="dialogCancel" class="secondary">Cancel</button>
+        <button type="button" id="dialogOk" class="primary">OK</button>
+      </div>
+    </div>
+  </div>
+  <div id="deviceDialog" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="deviceTitle">
+    <div class="dialog-box">
+      <h2 id="deviceTitle">Use MiTu on another device</h2>
+      <p>Your documents and chats live in a private workspace. Turn on sync, then enter this code on your other phone or laptop.</p>
+      <label class="switch-row"><span>Sync my chats between devices</span><input type="checkbox" id="syncOn" class="switch"></label>
+      <div class="code-row"><code id="myCode"></code><button type="button" id="copyCode" class="secondary">Copy</button></div>
+      <p class="fine">Keep this code private: anyone with it can open your documents and chats. MiTu runs on a free server, which may reset now and then.</p>
+      <h3>Have a code from your other device?</h3>
+      <div class="code-row">
+        <input id="enterCode" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the code" aria-label="Code from your other device">
+        <button type="button" id="useCode" class="secondary">Use it</button>
+      </div>
+      <p id="codeError" class="fine error" hidden></p>
+      <div class="dialog-actions"><button type="button" id="deviceDone" class="primary">Done</button></div>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="netBanner" class="net-banner" role="status" hidden>You're offline. MiTu will reconnect when your internet is back.</div>
+
   <footer>MiTu AI · Spring Boot + Gemini · RAG with page citations ·
     <button id="statsBtn" class="link" type="button" aria-expanded="false" aria-controls="statsPanel">📊 Under the hood</button> ·
     <a href="/swagger-ui.html" target="_blank" rel="noopener">API docs</a></footer>
+  <script src="md.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

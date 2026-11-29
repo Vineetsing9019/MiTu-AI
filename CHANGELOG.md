@@ -1,5 +1,40 @@
 # Changelog
 
+## 29 Nov 2026: version 3, a professional chat
+
+A redesign of the chat, plus share links and syncing between devices.
+
+**Cleaner**
+- The header says just "Online" (the model's name is in the tooltip). The emoji picker is gone. Attach a file, Speak and "Read answers aloud" sit behind one **+** button.
+- A short placeholder ("Ask MiTu anything…"). A toolbar (Chats, New chat, Export) replaces the underlined links. One line-icon set (SVG) replaces emoji on buttons, tabs and the theme switch.
+- Labels under answers only when they add something (web search, offline answer, picture). Times as a small divider after a 5-minute gap, not under every message.
+- A styled confirm box replaces the browser's `confirm()`. Short toasts replace "fake" bot messages.
+
+**Layout**
+- The chat fills the screen, with the box fixed at the bottom. Chats sit in a side panel on a wide screen and a slide-in drawer on a phone, grouped into Pinned, Today, Yesterday, Last 7 days and Older.
+- A first screen with a greeting and four starter cards. MiTu's avatar beside answers. Messages fade in.
+
+**Answers**
+- Formatted while they stream (lists, bold, code), with a caret. Progress steps while you wait ("Searching your documents…"), and a "waking up" countdown when the free server is asleep.
+- Regenerate the last answer. Edit a question and send it again. Three follow-up chips under the newest answer.
+- Inline citations: "[1]" in the text links to the source page. Tables, quotes and coloured code.
+- Copy, Listen, 👍/👎 and Regenerate as icons that appear on hover (always visible on phones).
+
+**Files and keys**
+- A file chip above the box with real upload progress, then "Ready". Fixes the saved chat keeping "Reading…" for files attached in the chat.
+- Paste a picture to turn it into anime art, or paste a document to attach it.
+- Ctrl+K (⌘K) for a new chat, "/" to jump to the box.
+
+**Chats**
+- Rename and pin chats (pinned chats are never trimmed). Save a chat as PDF, as well as Markdown.
+- **Share link** (`POST /api/share`, `/share.html`): a read-only copy, stored as plain text only.
+- **Use on another device**: an opt-in sync of your chats (`GET/PUT /api/sync`) for devices using the same workspace code.
+
+**Reliability**
+- An offline banner; a question that failed while offline is sent again when the internet is back. "You're asking quickly" with a Try again countdown on a 429.
+
+Note: on Render's free plan the disk is reset when the server restarts, so share links and synced chats (like uploaded documents) last until the next restart.
+
 ## 29 Nov 2026: chat box polish
 
 Twenty small changes to the chat, all in the page (no server change):

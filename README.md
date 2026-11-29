@@ -166,6 +166,9 @@ Interactive docs: **`/swagger-ui.html`** (OpenAPI JSON at `/v3/api-docs`). Send 
 | `POST` | `/api/feedback` | `{"vote": "up" \| "down", "mode": "ai"}` | `204` |
 | `GET` | `/api/stats` | – | live numbers: questions, average answer time, cache hit rate, ratings, uptime |
 | `POST` | `/api/art` | multipart `photo`, `style` | the image (`503` + `offline:true` without a key) |
+| `POST` | `/api/share` | `{"title": "...", "messages": [{"who": "user" \| "bot", "text": "..."}]}` | `{id, url}`: a read-only copy, plain text only (30 links per workspace an hour) |
+| `GET` | `/api/share/{id}` | – | the shared chat, shown by `/share.html?id=…` |
+| `GET` / `PUT` | `/api/sync` | `{"chats": [...]}` | this workspace's chats, so its other devices get them (opt-in in the page) |
 | `GET` | `/actuator/health`, `/actuator/metrics` | – | health and metrics |
 
 Errors are RFC 7807 problem details (`application/problem+json`): `{type, title, status, detail, message, requestId}`, with a fitting status code (`400`, `404`, `413`, `429`, `503`). AI calls also return `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
@@ -176,12 +179,13 @@ Errors are RFC 7807 problem details (`application/problem+json`): `{type, title,
 ./mvnw test
 ```
 
-42 tests, including:
+46 tests, including:
 - **Search:** BM25 ranking, hybrid search finding an exact code that meaning search misses, MMR choosing variety over near-copies, chunking, cosine similarity, citation parsing.
 - **Privacy:** one visitor can't list, search, open or delete another's documents (unit and HTTP level).
 - **The AI client against a fake Gemini server** (JDK `HttpServer` answering in Google's formats): streamed answers piece by piece, a busy model falling through to the next, 250 passages embedded in 3 batch calls, the query cache, a 502 retried, and a dead service tripping the circuit breaker so the next call fails in under 50 ms.
 - **API:** a real PDF going through upload → search → cited answer → restart → delete, duplicates, the SSE stream, RFC 7807 errors with request ids, rate-limit headers, feedback → stats, Swagger and health.
 - **Safety:** document text fenced as data, a document unable to order a picture.
+- **Share and sync:** a shared chat keeps only plain text (no HTML from the browser), bad share ids are not found, and synced chats stay inside their own workspace.
 
 GitHub Actions runs them, builds the Docker image and publishes the **JaCoCo coverage report** on every push (`target/site/jacoco/index.html` locally after `./mvnw verify`).
 
@@ -196,9 +200,10 @@ src/main/java/com/mitu/ai
 │              Chunker, VectorStore (per-visitor, BM25 + cosine, RRF, MMR)
 ├── chat/      ChatService (retrieve → fenced prompt → streamed answer with sources, memory)
 ├── art/       ArtService (styles → image prompt)
-└── web/       ApiController (REST + SSE), ErrorHandler (RFC 7807), RateLimitFilter,
-               RequestIdFilter, SecurityHeadersFilter
-src/main/resources/static   index.html · styles.css · app.js (UI + offline art filter)
+└── web/       ApiController (REST + SSE), ShareSyncController (share links, device sync),
+               ErrorHandler (RFC 7807), RateLimitFilter, RequestIdFilter, SecurityHeadersFilter
+src/main/resources/static   index.html · styles.css · app.js (UI + offline art filter) ·
+                            md.js (Markdown renderer) · share.html + share.js (shared chats)
 ```
 
 ## Roadmap
