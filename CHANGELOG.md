@@ -1,5 +1,29 @@
 # Changelog
 
+## 29 Nov 2026: chat box polish
+
+Twenty small changes to the chat, all in the page (no server change):
+
+- **Stop** an answer while it's being written (Send turns into Stop). Enter does nothing until the answer is finished.
+- **Try again** on any failed or stopped answer, without asking the question twice.
+- The chat **follows new text only when you're near the bottom**, so reading an older answer isn't interrupted; a **↓ Latest** button appears when you've scrolled up.
+- **Times** under each message, kept with the saved chat.
+- **Character count** from 1800 characters of 2000.
+- Send is **off when the box is empty**.
+- An **unsent draft** comes back after a refresh.
+- **↑** in an empty box brings back your last question.
+- **Esc** closes the emoji picker and the chat history.
+- Focus returns to the box after each answer.
+- Suggested questions **hide once you're chatting**.
+- **Search your chats** by title in Chat history.
+- Answers can contain **fenced code blocks**, with a **Copy code** button.
+- Numbered lists show **numbers** (they were bullets).
+- The chat is a **live log** for screen readers.
+- **Reduced motion**: no bouncing dots or spinning when the phone asks for less motion.
+- **🔊 Listen** reads an answer aloud in the browser (where speech is supported).
+- **Drop a file** onto the chat to attach it (PDF, Word, .txt, .md), as the 📎 button does.
+- Phone layout: the text box has its own full-width line, and the buttons no longer squeeze it.
+
 ## 22 Nov 2026: version 2
 
 Privacy, search quality, streaming and production basics.

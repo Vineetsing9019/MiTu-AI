@@ -34,11 +34,12 @@
   <main>
     <!-- CHAT -->
     <section id="chat" class="panel active">
-      <div id="messages" class="messages">
+      <div id="messages" class="messages" role="log" aria-live="polite" aria-relevant="additions">
         <div class="msg bot">
           <div class="bubble">Hi, I'm <b>MiTu</b> 👋 Tap <b>📎</b> to attach a PDF, Word or text file (your resume, notes, a policy…), then ask me anything about it. I'll answer and show the page I found it on: tap the source to open that page. Your files are private to you. You can also ask me general questions.</div>
         </div>
       </div>
+      <button id="jump" class="jump" type="button" hidden>↓ Latest</button>
       <div class="suggest" id="suggest">
         <button>Summarise my document</button>
         <button>What are the key points?</button>
@@ -55,16 +56,18 @@
           <div id="emojiPanel" class="emoji-panel" hidden role="dialog" aria-label="Emoji picker"></div>
         </div>
         <button type="button" id="mic" class="mic" aria-label="Speak your question" aria-pressed="false" title="Speak your question">🎤</button>
-        <textarea id="question" rows="1" maxlength="2000" placeholder="Ask MiTu something…" required></textarea>
+        <textarea id="question" rows="1" maxlength="2000" placeholder="Ask MiTu something… (↑ brings back your last question)" aria-label="Your question"></textarea>
         <button type="submit" class="primary" id="send">Send</button>
       </form>
       <div class="chat-actions">
         <button id="newChat" class="link" type="button">New chat</button>
         <button id="historyBtn" class="link" type="button" aria-expanded="false" aria-controls="history">🕘 Chat history</button>
         <button id="exportChat" class="link" type="button" title="Download this chat as a Markdown file">⬇ Export chat</button>
+        <span id="count" class="count" aria-live="polite" hidden></span>
       </div>
       <div id="history" class="history" hidden>
         <h2>Your chats</h2>
+        <input id="historySearch" class="history-search" type="search" placeholder="Search your chats" aria-label="Search your chats">
         <ul id="historyList" class="history-list"></ul>
         <p class="history-note">Saved in this browser only. Tap a chat to open it and carry on where you left off.</p>
       </div>

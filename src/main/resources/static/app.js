@@ -93,10 +93,19 @@ function newId() {
 }
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* Answers are plain text with a little Markdown: headings, bullets, numbered lists, **bold**, _italic_,
+   `inline code`, fenced ``` code blocks (with a Copy button) and links. Everything is escaped first. */
 function markdown(text) {
   const lines = esc(text).split('\n');
-  let html = '', list = false;
+  let html = '', list = null, code = null;
+  const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
   for (const raw of lines) {
+    if (/^\s*```/.test(raw)) {
+      if (code !== null) { html += `${code}</code></pre>`; code = null; }
+      else { closeList(); code = '<pre class="code"><button type="button" class="copy-code">Copy code</button><code>'; }
+      continue;
+    }
+    if (code !== null) { code += raw + '\n'; continue; }
     const line = raw
       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -104,22 +113,40 @@ function markdown(text) {
       .replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,!?;:])/g,'$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
       .replace(/(^|\s)_([^_]+)_(?=\s|$|[.,!?])/g, '$1<i>$2</i>');
     const head = line.match(/^\s*#{1,6}\s+(.*)/);
-    if (head) { if (list) { html += '</ul>'; list = false; } html += `<p class="h"><b>${head[1]}</b></p>`; continue; }
-    const item = line.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/);
-    if (item) { if (!list) { html += '<ul>'; list = true; } html += `<li>${item[1]}</li>`; continue; }
-    if (list) { html += '</ul>'; list = false; }
+    if (head) { closeList(); html += `<p class="h"><b>${head[1]}</b></p>`; continue; }
+    const num = line.match(/^\s*\d+\.\s+(.*)/);
+    const bullet = line.match(/^\s*[-*•]\s+(.*)/);
+    if (num || bullet) {
+      const kind = num ? 'ol' : 'ul';
+      if (list !== kind) { closeList(); html += `<${kind}>`; list = kind; }
+      html += `<li>${(num || bullet)[1]}</li>`;
+      continue;
+    }
+    closeList();
     if (line.trim()) html += `<p>${line}</p>`;
   }
-  return html + (list ? '</ul>' : '');
+  if (code !== null) html += `${code}</code></pre>`;
+  closeList();
+  return html;
 }
 
-function addMsg(who, html, save = true) {
+/* The chat only follows new text while you are near the bottom, so reading an older answer isn't
+   interrupted. A user's own message always scrolls into view. */
+const messagesBox = () => $('#messages');
+const nearBottom = () => { const m = messagesBox(); return m.scrollHeight - m.scrollTop - m.clientHeight < 80; };
+function follow(force = false) {
+  if (force || nearBottom()) messagesBox().scrollTop = messagesBox().scrollHeight;
+  $('#jump').hidden = nearBottom();
+}
+const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+function addMsg(who, html, save = true, t = Date.now()) {
   const row = document.createElement('div');
   row.className = `msg ${who}`;
-  row.innerHTML = `<div class="bubble">${html}</div>`;
+  row.innerHTML = `<div class="bubble">${html}</div><time class="stamp" datetime="${new Date(t).toISOString()}">${clock(t)}</time>`;
   $('#messages').appendChild(row);
-  $('#messages').scrollTop = $('#messages').scrollHeight;
-  if (save && !html.includes('class="typing"')) saveMsg(who, html);
+  follow(who === 'user');
+  if (save && !html.includes('class="typing"')) saveMsg(who, html, t);
   return row;
 }
 
@@ -152,12 +179,12 @@ function titleFrom(msgs) {
   return t.length > 60 ? t.slice(0, 57) + '…' : t;
 }
 
-function saveMsg(who, html) {
+function saveMsg(who, html, t = Date.now()) {
   const list = loadChats();
   let chat = list.find((c) => c.id === sessionId);
   if (chat) list.splice(list.indexOf(chat), 1);
   else chat = { id: sessionId, msgs: [] };
-  chat.msgs = [...chat.msgs, { who, html }].slice(-MAX_MSGS);
+  chat.msgs = [...chat.msgs, { who, html, t }].slice(-MAX_MSGS);
   chat.title = titleFrom(chat.msgs);
   chat.updated = Date.now();
   saveChats([chat, ...list]); // the chat just used moves to the top
@@ -183,8 +210,10 @@ function showChat(id) {
   store.set('mitu-session', id);
   const chat = loadChats().find((c) => c.id === id);
   $('#messages').innerHTML = '';
-  if (chat?.msgs.length) for (const m of chat.msgs) addMsg(m.who, m.html, false);
+  if (chat?.msgs.length) for (const m of chat.msgs) addMsg(m.who, m.html, false, m.t || Date.now());
   else $('#messages').innerHTML = welcomeHtml;
+  $('#suggest').hidden = !!chat && hasQuestion(chat);
+  follow(true);
   renderHistory();
 }
 function restoreChat() { showChat(sessionId); }
@@ -195,7 +224,9 @@ function startNewChat() {
   sessionId = newId();
   store.set('mitu-session', sessionId);
   $('#messages').innerHTML = '';
+  $('#suggest').hidden = false;
   addMsg('bot', 'New chat started. Ask me anything about your documents ✨');
+  renderHistory();
 }
 
 function when(time) {
@@ -203,10 +234,14 @@ function when(time) {
 }
 function renderHistory() {
   const ul = $('#historyList');
-  const chats = loadChats().filter(hasQuestion);
-  $('#historyBtn').textContent = `🕘 Chat history (${chats.length})`;
+  const all = loadChats().filter(hasQuestion);
+  const q = ($('#historySearch')?.value || '').trim().toLowerCase();
+  const chats = all.filter((c) => !q || c.title.toLowerCase().includes(q));
+  $('#historyBtn').textContent = `🕘 Chat history (${all.length})`;
   if (!chats.length) {
-    ul.innerHTML = '<li class="empty">No saved chats yet. Ask MiTu something and it will appear here.</li>';
+    ul.innerHTML = all.length
+      ? `<li class="empty">No chat matches “${esc(q)}”.</li>`
+      : '<li class="empty">No saved chats yet. Ask MiTu something and it will appear here.</li>';
     return;
   }
   ul.innerHTML = chats.map((c) => {
@@ -244,15 +279,17 @@ $('#historyList').addEventListener('click', (e) => {
 /* Streams an answer: the server sends Server-Sent Events while the AI writes ("token" events with new
    text), then one "done" event with the full reply and its sources. EventSource only does GET, so the
    stream is read from fetch() by hand. */
-async function streamAsk(question, bubble) {
+async function streamAsk(question, bubble, signal) {
   let res;
   try {
     res = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ question, sessionId }),
+      signal,
     });
   } catch (e) {
+    if (e.name === 'AbortError') throw e; // the user pressed Stop
     throw networkError(e);
   }
   if (!res.ok || !res.body || !(res.headers.get('Content-Type') || '').includes('event-stream')) {
@@ -285,7 +322,7 @@ async function streamAsk(question, bubble) {
         text += payload.t;
         if (!live) { bubble.innerHTML = '<p class="live"></p>'; live = bubble.firstChild; }
         live.textContent = /^\W*IMAGE\W*:/i.test(text) ? '🎨 Painting your picture…' : text;
-        $('#messages').scrollTop = $('#messages').scrollHeight;
+        follow();
       } else if (event === 'done') {
         done = payload;
       } else if (event === 'error') {
@@ -310,19 +347,38 @@ function reveal(bubble, text) {
     const timer = setInterval(() => {
       i += step;
       plain.textContent = words.slice(0, i).join('');
-      $('#messages').scrollTop = $('#messages').scrollHeight;
+      follow();
       if (i >= words.length) { clearInterval(timer); resolve(); }
     }, 18);
   });
 }
 
-async function ask(question) {
-  addMsg('user', esc(question));
+/* While an answer is coming, the Send button becomes Stop. Enter does nothing until it finishes. */
+let busy = false, stopper = null;
+function updateSend() { $('#send').disabled = !busy && !$('#question').value.trim(); }
+function setBusy(on) {
+  busy = on;
+  $('#send').textContent = on ? 'Stop' : 'Send';
+  $('#send').title = on ? 'Stop the answer' : '';
+  updateSend();
+}
+// The question of the chat's last message from you (for Try again, and ↑ in the empty box).
+function lastQuestion() {
+  const chat = loadChats().find((c) => c.id === sessionId);
+  const last = chat && [...chat.msgs].reverse().find((m) => m.who === 'user');
+  return last ? plainText(last.html) : '';
+}
+
+async function ask(question, retry = false) {
+  if (!retry) addMsg('user', esc(question));
+  $('#suggest').hidden = true;
   const typing = addMsg('bot', '<span class="typing"><span></span><span></span><span></span></span>', false);
-  $('#send').disabled = true;
+  const ctrl = new AbortController();
+  stopper = ctrl;
+  setBusy(true);
   try {
     const bubble = typing.querySelector('.bubble');
-    const data = await streamAsk(question, bubble);
+    const data = await streamAsk(question, bubble, ctrl.signal);
     if (!data.streamed && data.answer.length < 4000) await reveal(bubble, data.answer);
     let html = markdown(data.answer);
     if (data.sources?.length) {
@@ -355,6 +411,7 @@ async function ask(question) {
     };
     html += `<div class="acts" data-mode="${esc(data.mode)}">
       <button type="button" class="act" data-act="copy" title="Copy this answer">📋 Copy</button>
+      ${'speechSynthesis' in window ? '<button type="button" class="act" data-act="listen" title="Read this answer aloud">🔊 Listen</button>' : ''}
       <button type="button" class="act" data-act="up" aria-label="Good answer" title="Good answer">👍</button>
       <button type="button" class="act" data-act="down" aria-label="Bad answer" title="Bad answer">👎</button>
     </div>`;
@@ -363,26 +420,44 @@ async function ask(question) {
     saveMsg('bot', html);
     const img = bubble.querySelector('.gen img');
     if (img) {
-      const busy = bubble.querySelector('.gen-busy');
-      img.addEventListener('load', () => { busy.remove(); $('#messages').scrollTop = $('#messages').scrollHeight; });
-      img.addEventListener('error', () => { busy.textContent = '⚠ The free picture service is busy. Ask me again in a moment.'; img.remove(); });
+      const genBusy = bubble.querySelector('.gen-busy');
+      img.addEventListener('load', () => { genBusy.remove(); follow(); });
+      img.addEventListener('error', () => { genBusy.textContent = '⚠ The free picture service is busy. Ask me again in a moment.'; img.remove(); });
     }
   } catch (e) {
-    typing.querySelector('.bubble').textContent = '⚠ ' + e.message;
+    const stopped = e.name === 'AbortError';
+    typing.classList.add('failed');
+    typing.querySelector('.bubble').innerHTML =
+      `${stopped ? '⏹ Stopped.' : '⚠ ' + esc(e.message)} <button type="button" class="act retry">↻ Try again</button>`;
   } finally {
-    $('#send').disabled = false;
-    $('#messages').scrollTop = $('#messages').scrollHeight;
+    stopper = null;
+    setBusy(false);
+    follow(true);
+    $('#question').focus();
   }
 }
 
 /* Copy an answer, or rate it 👍 / 👎 (counted on the server, shown in "Under the hood"). */
 $('#messages').addEventListener('click', async (e) => {
+  const cc = e.target.closest('.copy-code');
+  if (cc) {
+    try {
+      await navigator.clipboard.writeText(cc.parentElement.querySelector('code').textContent.replace(/\n$/, ''));
+      cc.textContent = '✓ Copied';
+    } catch {
+      cc.textContent = 'Copy failed';
+    }
+    setTimeout(() => { cc.textContent = 'Copy code'; }, 1500);
+    return;
+  }
   const b = e.target.closest('.act');
   if (!b) return;
+  if (b.classList.contains('retry')) { b.closest('.msg').remove(); ask(lastQuestion(), true); return; }
   const bubble = b.closest('.bubble');
+  if (b.dataset.act === 'listen') { speakAnswer(bubble, b); return; }
   if (b.dataset.act === 'copy') {
     const clone = bubble.cloneNode(true);
-    clone.querySelectorAll('.acts, .sources, .mode, .gen, .small-btn').forEach((x) => x.remove());
+    clone.querySelectorAll('.acts, .sources, .mode, .gen, .small-btn, .copy-code').forEach((x) => x.remove());
     try {
       await navigator.clipboard.writeText(clone.innerText.trim());
       b.textContent = '✓ Copied';
@@ -401,6 +476,19 @@ $('#messages').addEventListener('click', async (e) => {
   b.classList.add('chosen');
   b.title = 'Thanks for the feedback!';
 });
+
+/* 🔊 Listen reads an answer aloud in the browser (no server, no cost). Tapping again stops it. */
+function speakAnswer(bubble, btn) {
+  const synth = window.speechSynthesis;
+  if (synth.speaking) { synth.cancel(); btn.textContent = '🔊 Listen'; return; }
+  const clone = bubble.cloneNode(true);
+  clone.querySelectorAll('.acts, .sources, .mode, .gen, .copy-code').forEach((x) => x.remove());
+  const u = new SpeechSynthesisUtterance(clone.innerText.trim());
+  u.lang = 'en-IN';
+  u.onend = u.onerror = () => { btn.textContent = '🔊 Listen'; };
+  btn.textContent = '■ Stop';
+  synth.speak(u);
+}
 
 /* Suggested questions (after an upload, or in the Documents tab): tap one to ask it. */
 document.addEventListener('click', (e) => {
@@ -430,17 +518,38 @@ $('#exportChat').addEventListener('click', () => {
 
 $('#ask').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (busy) { stopper?.abort(); return; } // only the Stop button gets here while an answer is coming
   const q = $('#question').value.trim();
   if (!q) return;
   $('#question').value = '';
+  store.remove('mitu-draft');
   autoGrow();
+  updateSend();
   ask(q);
 });
 $('#question').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ask').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) $('#ask').requestSubmit(); return; }
+  // ↑ in an empty box brings back your last question, to edit and send again.
+  if (e.key === 'ArrowUp' && !$('#question').value) {
+    const q = lastQuestion();
+    if (q) { e.preventDefault(); $('#question').value = q; autoGrow(); updateSend(); }
+  }
 });
 function autoGrow() { const t = $('#question'); t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight) + 'px'; }
-$('#question').addEventListener('input', autoGrow);
+/* Character count from 1800 characters, a draft kept in this browser, and the Send button only when there is text. */
+function onTyping() {
+  const box = $('#question');
+  const n = box.value.length;
+  $('#count').hidden = n < 1800;
+  $('#count').textContent = `${n}/2000`;
+  if (box.value) store.set('mitu-draft', box.value); else store.remove('mitu-draft');
+  autoGrow();
+  updateSend();
+}
+$('#question').addEventListener('input', onTyping);
+// An unsent draft comes back after a refresh.
+if (store.get('mitu-draft')) $('#question').value = store.get('mitu-draft');
+onTyping();
 
 // ---------- emoji picker ----------
 const EMOJI = ['😊', '😀', '😂', '🥰', '😎', '🤔', '👍', '👏', '🙏', '🎉', '🔥', '✨', '💡', '📚', '💼', '🎓', '📄', '🖼️', '🎨', '🚀', '✅', '❤️', '😅', '🤝', '💪', '🌟', '☕', '🙌', '😮', '😢', '👀', '🧠', '🇮🇳'];
@@ -494,6 +603,31 @@ if (mic && Speech) {
 $('#suggest').addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON') ask(e.target.textContent); });
 // The old chat stays in the history (and in the server's memory), so it can be continued later.
 $('#newChat').addEventListener('click', startNewChat);
+
+// ---------- chat extras: jump to latest, Esc, history search, drop a file ----------
+$('#messages').addEventListener('scroll', () => { $('#jump').hidden = nearBottom(); });
+$('#jump').addEventListener('click', () => { follow(true); $('#question').focus(); });
+
+// Esc closes the emoji picker and the chat history.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  toggleHistory(false);
+  const panel = $('#emojiPanel');
+  if (panel) panel.hidden = true;
+});
+
+$('#historySearch').addEventListener('input', renderHistory);
+
+// Drop a PDF, Word, .txt or .md file onto the chat to attach it, as the 📎 button does.
+const chatPanel = $('#chat');
+chatPanel.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); chatPanel.classList.add('drop'); } });
+chatPanel.addEventListener('dragleave', (e) => { if (!chatPanel.contains(e.relatedTarget)) chatPanel.classList.remove('drop'); });
+chatPanel.addEventListener('drop', (e) => {
+  e.preventDefault();
+  chatPanel.classList.remove('drop');
+  const file = e.dataTransfer?.files?.[0];
+  if (file) uploadPdf(file, true);
+});
 
 // ---------- documents ----------
 async function loadDocs() {

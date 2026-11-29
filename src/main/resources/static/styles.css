@@ -198,3 +198,32 @@ footer .link { font-size: inherit; margin: 0; padding: 0; }
 .tile span { font-size: 12px; color: var(--muted); }
 .stats-note { font-size: 12px; color: var(--muted); margin: 12px 0 0; line-height: 1.6; }
 @media (max-width: 560px) { .doc-extra { padding-left: 0; } .stats { width: calc(100% - 32px); } }
+
+/* ---- chat extras (Try again, Stop, Jump to latest, times, code blocks, search, drop zone) ---- */
+[hidden] { display: none !important; }
+.msg { flex-direction: column; align-items: flex-start; }
+.msg.user { align-items: flex-end; }
+.stamp { font-size: 11px; color: var(--muted); margin: 4px 6px 0; }
+.msg.failed .bubble { border-color: var(--warn); }
+.retry { margin-left: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.jump { align-self: center; margin: -44px 0 8px; position: relative; z-index: 2; border: 1px solid var(--line); background: var(--card); color: var(--accent); border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
+.count { font-size: 12px; color: var(--muted); margin-left: auto; margin-top: 8px; }
+.history-search { width: 100%; box-sizing: border-box; margin: 10px 0 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.bubble ol { margin: 6px 0; padding-left: 22px; }
+.bubble pre.code { background: var(--accent-soft); border-radius: 10px; padding: 8px 10px 10px; overflow-x: auto; margin: 8px 0; }
+.bubble pre.code code { white-space: pre; font-size: 13px; }
+.copy-code { float: right; border: 0; background: var(--card); color: var(--muted); border-radius: 8px; padding: 2px 8px; font-size: 11px; cursor: pointer; margin: 0 0 6px 8px; }
+.panel.drop { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: var(--radius); }
+@media (prefers-reduced-motion: reduce) {
+  .typing span, .spinner { animation: none !important; }
+}
+/* Phone width: the text box keeps room and the buttons keep their size next to it. */
+.ask { align-items: flex-end; }
+.ask textarea { min-width: 0; }
+.ask .attach, .ask .emoji-wrap, .ask .mic, .ask .primary { flex: none; }
+.ask .primary { white-space: nowrap; }
+@media (max-width: 560px) {
+  .ask { flex-wrap: wrap; align-items: center; }
+  .ask textarea { flex: 1 1 100%; order: -1; }
+  .ask .primary { margin-left: auto; }
+}
