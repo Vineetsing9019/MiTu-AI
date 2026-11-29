@@ -26,6 +26,9 @@ last. The causes, and the fixes:
   cooldowns: on the free key Search is refused (429) while plain answers still work, and that refusal used
   to cool every model down for a minute. A used-up *daily* quota ("PerDay" in Google's error) is skipped for
   an hour instead of being retried every minute. Web lookups get 4 s (Wikipedia and News took about 3 s from Render).
+- **No more one-minute wake-ups.** Render's free plan sleeps after 15 minutes without visitors; a GitHub
+  Actions job (`.github/workflows/keep-awake.yml`) now pings `/api/status` every 10 minutes so the demo stays
+  awake (one always-on service fits in Render's 750 free hours a month).
 - The message when the AI fails no longer says "Add a Gemini API key" when the key works and is only
   rate-limited.
 - Offline answers appear in about a third of a second instead of a full second.
