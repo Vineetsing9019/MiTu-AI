@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -32,9 +31,8 @@ public class WikipediaClient {
 
     public WikipediaClient(ObjectMapper json) {
         this.json = json;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5_000);
-        factory.setReadTimeout(8_000);
+        // Shared HTTP/2 client; a lookup slower than 4 s is not worth waiting for in a chat.
+        var factory = Http.factory(java.time.Duration.ofSeconds(4));
         this.http = RestClient.builder().requestFactory(factory).defaultHeader("User-Agent", UA).build();
     }
 

@@ -2,7 +2,6 @@ package com.mitu.ai.ai;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -37,9 +36,8 @@ public class NewsClient {
     private final org.springframework.web.client.RestClient http;
 
     public NewsClient() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5_000);
-        factory.setReadTimeout(8_000);
+        // Shared HTTP/2 client; a lookup slower than 4 s is not worth waiting for in a chat.
+        var factory = Http.factory(java.time.Duration.ofSeconds(4));
         this.http = org.springframework.web.client.RestClient.builder().requestFactory(factory).build();
     }
 

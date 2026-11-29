@@ -505,6 +505,8 @@ async function streamAsk(question, bubble, signal) {
         text += payload.t;
         if (!live) { bubble.innerHTML = '<div class="live"></div>'; live = bubble.firstChild; }
         if (!frame) frame = requestAnimationFrame(draw);
+      } else if (event === 'timing') {
+        window.mituTiming = payload; // where this answer's time went (see it in the browser console)
       } else if (event === 'done') {
         done = payload;
       } else if (event === 'error') {
@@ -525,7 +527,7 @@ function reveal(bubble, text) {
     bubble.innerHTML = '';
     bubble.appendChild(plain);
     const words = text.split(/(\s+)/);
-    const step = Math.max(1, Math.ceil(words.length / 60));
+    const step = Math.max(1, Math.ceil(words.length / 20)); // about a third of a second, not a full second
     let i = 0;
     const timer = setInterval(() => {
       i += step;

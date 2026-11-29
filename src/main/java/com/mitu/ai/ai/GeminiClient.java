@@ -8,7 +8,6 @@ import io.micrometer.core.instrument.Metrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -94,10 +93,8 @@ public class GeminiClient {
         this.base = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
         this.props = props;
         this.json = json;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(10_000);
-        factory.setReadTimeout(120_000);
-        this.http = RestClient.builder().requestFactory(factory).build();
+        // One shared HTTP/2 client: questions reuse an open connection instead of a new TLS handshake each time.
+        this.http = RestClient.builder().requestFactory(Http.factory(java.time.Duration.ofSeconds(120))).build();
     }
 
     public boolean isConfigured() {
@@ -286,12 +283,12 @@ public class GeminiClient {
      */
     JsonNode postWithFallback(String models, String method, ObjectNode body) {
         AiException last = null;
-        for (String model : models.split(",")) {
-            if (model.isBlank()) continue;
+        for (String model : usable(models)) {
             try {
-                return post(model.trim() + method, body);
+                return withThinkingRetry(model, body, b -> post(model + method, b));
             } catch (AiException e) {
                 last = e;
+                coolDown(model, e.status);
                 if (!fallThrough(e.status)) throw e;
             }
         }
@@ -300,20 +297,80 @@ public class GeminiClient {
 
     private Answer streamWithFallback(String models, ObjectNode body, Consumer<String> onToken) {
         AiException last = null;
-        for (String model : models.split(",")) {
-            if (model.isBlank()) continue;
+        for (String model : usable(models)) {
             boolean[] started = {false};
             try {
-                return stream(model.trim(), body, t -> {
+                Answer a = withThinkingRetry(model, body, b -> stream(model, b, t -> {
+                    if (!started[0]) Trace.mark("streaming from " + model);
                     started[0] = true;
                     onToken.accept(t);
-                });
+                }));
+                return a;
             } catch (AiException e) {
                 last = e;
+                coolDown(model, e.status);
+                Trace.mark(model + " failed (" + e.status + ")");
                 if (started[0] || !fallThrough(e.status)) throw e; // half an answer was shown: don't restart on another model
             }
         }
         throw last != null ? last : new AiException("No AI model is configured.");
+    }
+
+    // ---- speed: little thinking, and no waiting on models that just failed ----
+
+    /**
+     * Newer Gemini models "think" before they write, which can hold back the first word for many seconds.
+     * A chat answer needs little of that, so each request asks for the least thinking the model allows:
+     * thinkingLevel "minimal" on Gemini 3 and later, thinkingBudget 0 on 2.5 Flash. A model that refuses the
+     * setting is asked again without it, and remembered.
+     */
+    static ObjectNode withThinking(ObjectNode body, String model) {
+        ObjectNode copy = body.deepCopy();
+        ObjectNode config = copy.has("generationConfig") ? (ObjectNode) copy.get("generationConfig") : copy.putObject("generationConfig");
+        if (config.has("thinkingConfig") || config.has("responseModalities")) return copy; // pictures: leave as asked
+        String m = model.toLowerCase(java.util.Locale.ROOT);
+        if (m.contains("2.5-flash")) config.putObject("thinkingConfig").put("thinkingBudget", 0);
+        else if (m.contains("2.5") || m.contains("2.0") || m.contains("1.5") || m.contains("embedding")) return copy;
+        else config.putObject("thinkingConfig").put("thinkingLevel", "minimal");
+        return copy;
+    }
+
+    /** Models that answered 400 to a thinking setting: they get none from then on. */
+    private final java.util.Set<String> noThinking = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private <T> T withThinkingRetry(String model, ObjectNode body, java.util.function.Function<ObjectNode, T> send) {
+        if (noThinking.contains(model)) return send.apply(body);
+        try {
+            return send.apply(withThinking(body, model));
+        } catch (AiException e) {
+            if (e.status != 400 || !e.detail.toLowerCase(java.util.Locale.ROOT).contains("thinking")) throw e;
+            log.info("{} refused the thinking setting; asking without it from now on", model);
+            noThinking.add(model);
+            return send.apply(body);
+        }
+    }
+
+    /** A model that is rate-limited (429), busy (503) or gone (404) is skipped for a while. */
+    private final Map<String, Long> coolingUntil = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void coolDown(String model, int status) {
+        long ms = switch (status) {
+            case 429 -> 60_000;
+            case 503 -> 20_000;
+            case 404 -> 3_600_000;
+            default -> 0;
+        };
+        if (ms > 0) coolingUntil.put(model, clock.getAsLong() + ms);
+    }
+
+    /** The models to try, in order, without the ones cooling down (all of them if every one is). */
+    List<String> usable(String models) {
+        List<String> all = new java.util.ArrayList<>();
+        for (String m : models.split(",")) if (!m.isBlank()) all.add(m.trim());
+        long now = clock.getAsLong();
+        List<String> ready = all.stream().filter(m -> coolingUntil.getOrDefault(m, 0L) <= now).toList();
+        if (ready.size() < all.size()) Trace.mark("skipped cooling models " + all.stream().filter(m -> !ready.contains(m)).toList());
+        return ready.isEmpty() ? all : ready;
     }
 
     /** One streamed answer: reads Gemini's "data: {...}" lines and passes each new text piece on. */
@@ -434,7 +491,7 @@ public class GeminiClient {
             case 429 -> "Free AI limit reached. Wait a minute and try again.";
             default -> "The AI service is busy. Please try again.";
         };
-        return new AiException(why, status);
+        return new AiException(why, status, body == null ? "" : body.substring(0, Math.min(500, body.length())));
     }
 
     // ---- circuit breaker ----

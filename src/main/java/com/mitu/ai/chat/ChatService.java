@@ -5,6 +5,7 @@ import com.mitu.ai.ai.FreeImageClient;
 import com.mitu.ai.ai.GeminiClient;
 import com.mitu.ai.ai.GeminiClient.Turn;
 import com.mitu.ai.ai.GeminiClient.WebSource;
+import com.mitu.ai.ai.Trace;
 import com.mitu.ai.ai.WikipediaClient;
 import com.mitu.ai.rag.DocumentService;
 import com.mitu.ai.rag.VectorStore.Hit;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -96,6 +98,9 @@ public class ChatService {
     /** After Google Search grounding is refused, use Wikipedia for this long before trying again. */
     private static final long GROUNDING_RETRY_MS = 10 * 60 * 1000;
 
+    /** Google Search refused as not in this key's plan (400/403): off for this long. */
+    private static final long GROUNDING_OFF_MS = 6 * 60 * 60 * 1000;
+
     public static String systemPrompt(ZonedDateTime now) {
         return SYSTEM.formatted(NOW.format(now));
     }
@@ -156,9 +161,20 @@ public class ChatService {
 
     private Reply answer(String owner, String sessionId, String question, Consumer<String> onToken) {
         String q = question.trim();
+        Trace trace = Trace.current();
+        // Only questions about today's world wait for the web; everything else is answered straight away.
+        boolean web = needsWeb(q) && ai.isConfigured();
+        // The web lookup starts now, alongside the document search, so neither waits for the other.
+        CompletableFuture<WebContext> webCtx = web ? lookupAsync(q, trace) : null;
         float[] qv = queryVector(q, owner);
         // Hybrid search (meaning + keywords) with a relevance floor, in this visitor's documents only.
         List<Hit> hits = documents.store().search(q, qv, TOP_K, owner, qv == null ? 0 : MIN_SIMILARITY);
+        Trace.mark("documents searched (" + hits.size() + " passages)");
+        // A question your documents answer doesn't need the web.
+        if (!hits.isEmpty() && web) {
+            web = false;
+            webCtx.cancel(false);
+        }
         // "Summarise it", "make questions from it", "score it": nothing matches by meaning, so give
         // the AI the latest document itself. It still ignores it for unrelated questions.
         if (hits.isEmpty()) hits = documents.store().latestDocumentChunks(WHOLE_DOC_CHUNKS, owner);
@@ -184,30 +200,28 @@ public class ChatService {
         String system = systemPrompt(ZonedDateTime.now(ZONE));
 
         try {
-            String answer;
-            List<WebSource> web;
-            if (com.mitu.ai.ai.NewsClient.isNewsQuestion(q)) {
-                GeminiClient.Answer a = withWikipedia(system, past, prompt, q, onToken);
-                answer = a.text();
-                web = a.web();
-            } else if (System.currentTimeMillis() >= groundingOffUntil) {
+            GeminiClient.Answer a;
+            boolean grounding = web && !com.mitu.ai.ai.NewsClient.isNewsQuestion(q) && System.currentTimeMillis() >= groundingOffUntil;
+            Trace.mark("asking the AI" + (grounding ? " with Google Search" : web ? " with web pages" : ""));
+            if (grounding) {
                 try {
-                    GeminiClient.Answer a = ai.generate(system, withTurn(past, prompt), true, onToken);
-                    answer = a.text();
-                    web = a.web();
+                    a = ai.generate(system, withTurn(past, prompt), true, onToken);
                 } catch (AiException e) {
                     if (e.status != 400 && e.status != 403 && e.status != 429) throw e;
-                    log.info("Google Search grounding unavailable ({}); using Wikipedia for a while", e.status);
-                    groundingOffUntil = System.currentTimeMillis() + GROUNDING_RETRY_MS;
-                    GeminiClient.Answer a = withWikipedia(system, past, prompt, q, onToken);
-                    answer = a.text();
-                    web = a.web();
+                    // Not in this key's plan (400/403): don't try again for hours. Rate-limited (429): a few minutes.
+                    long off = e.status == 429 ? GROUNDING_RETRY_MS : GROUNDING_OFF_MS;
+                    log.info("Google Search grounding unavailable ({}); using Wikipedia and Google News for {} min", e.status, off / 60_000);
+                    groundingOffUntil = System.currentTimeMillis() + off;
+                    Trace.mark("Google Search refused (" + e.status + "), using web pages");
+                    a = withWeb(system, past, prompt, webCtx, onToken);
                 }
+            } else if (web) {
+                a = withWeb(system, past, prompt, webCtx, onToken);
             } else {
-                GeminiClient.Answer a = withWikipedia(system, past, prompt, q, onToken);
-                answer = a.text();
-                web = a.web();
+                a = ai.generate(system, withTurn(past, prompt), false, onToken);
             }
+            String answer = a.text();
+            List<WebSource> web2 = a.web();
 
             String imagePrompt = imagePrompt(answer);
             // Prompt-injection guard: a picture is only painted when the visitor asked for one,
@@ -227,8 +241,8 @@ public class ChatService {
                         FreeImageClient.url(imagePrompt, 768, 768));
             }
             List<Source> used = cited(answer, sources);
-            String mode = !used.isEmpty() ? "ai" : !web.isEmpty() ? "web" : "general";
-            return new Reply(answer, used, mode, web, null);
+            String mode = !used.isEmpty() ? "ai" : !web2.isEmpty() ? "web" : "general";
+            return new Reply(answer, used, mode, web2, null);
         } catch (AiException e) {
             return offline(q, hits, sources, e.getMessage(), owner);
         }
@@ -247,38 +261,88 @@ public class ChatService {
      * Answers without Google Search: news questions get current Google News headlines, other
      * questions get Wikipedia summaries. The pages the answer cites ([W1]...) come back as links.
      */
-    private GeminiClient.Answer withWikipedia(String system, List<Turn> past, String prompt, String q, Consumer<String> onToken) {
+    /** Questions about today's world: news, and facts that change ("current…", "who won…", "latest…"). */
+    public static boolean needsWeb(String q) {
+        return com.mitu.ai.ai.NewsClient.isNewsQuestion(q) || com.mitu.ai.ai.NewsClient.isFreshFact(q);
+    }
+
+    /** Web pages for one question: the WEB text for the prompt, and the pages it numbers [W1], [W2]… */
+    record WebContext(String text, List<WebSource> found) {
+        static final WebContext NONE = new WebContext("", List.of());
+        static final WebContext TOO_SLOW = new WebContext("", List.of());
+    }
+
+    /** The most a question waits for Wikipedia and Google News; slower pages are left out. */
+    static final long WEB_BUDGET_MS = 2_500;
+    private static final long WEB_CACHE_MS = 10 * 60 * 1000;
+    private final java.util.concurrent.ExecutorService lookups = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+    private record CachedWeb(WebContext ctx, long at) {}
+    /** The same question within 10 minutes reuses the pages already fetched. */
+    private final Map<String, CachedWeb> webCache = Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedWeb> eldest) {
+            return size() > 200;
+        }
+    });
+
+    private CompletableFuture<WebContext> lookupAsync(String q, Trace trace) {
+        String key = q.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        CachedWeb hit = webCache.get(key);
+        if (hit != null && System.currentTimeMillis() - hit.at() < WEB_CACHE_MS) {
+            if (trace != null) trace.note("web pages from cache");
+            return CompletableFuture.completedFuture(hit.ctx());
+        }
+        return CompletableFuture.supplyAsync(() -> {
+                    WebContext ctx = webLookup(q);
+                    webCache.put(key, new CachedWeb(ctx, System.currentTimeMillis()));
+                    if (trace != null) trace.note("web pages fetched (" + ctx.found().size() + ")");
+                    return ctx;
+                }, lookups)
+                .completeOnTimeout(WebContext.TOO_SLOW, WEB_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .exceptionally(e -> WebContext.NONE);
+    }
+
+    /**
+     * Google News headlines and Wikipedia introductions, fetched at the same time. News questions use the
+     * headlines (Wikipedia only when there are none); changing facts get Wikipedia plus today's headlines.
+     */
+    private WebContext webLookup(String q) {
+        boolean newsQ = com.mitu.ai.ai.NewsClient.isNewsQuestion(q);
+        CompletableFuture<List<com.mitu.ai.ai.NewsClient.Headline>> headlines =
+                CompletableFuture.supplyAsync(() -> news.headlines(q, newsQ ? 8 : 5), lookups);
+        CompletableFuture<List<WikipediaClient.Article>> articles = q.length() >= 12
+                ? CompletableFuture.supplyAsync(() -> wikipedia.lookup(q, 3), lookups)
+                : CompletableFuture.completedFuture(List.of());
+        List<com.mitu.ai.ai.NewsClient.Headline> heads = headlines.exceptionally(e -> List.of()).join();
         List<WebSource> found = new ArrayList<>();
         StringBuilder sb = new StringBuilder();
-        if (com.mitu.ai.ai.NewsClient.isNewsQuestion(q)) {
-            List<com.mitu.ai.ai.NewsClient.Headline> headlines = news.headlines(q, 8);
-            if (!headlines.isEmpty()) sb.append("WEB (Google News headlines, newest first):\n");
-            for (com.mitu.ai.ai.NewsClient.Headline h : headlines) {
-                found.add(new WebSource(h.source().isBlank() ? "Google News" : h.source(), h.url()));
-                sb.append("[W").append(found.size()).append("] ").append(h.title())
-                  .append(h.published().isBlank() ? "" : " (" + h.published() + ")").append("\n");
-            }
-        }
-        if (found.isEmpty() && q.length() >= 12) {
-            List<WikipediaClient.Article> articles = wikipedia.lookup(q, 3);
-            if (!articles.isEmpty()) sb.append("WEB (Wikipedia):\n");
-            for (WikipediaClient.Article a : articles) {
+        boolean useWiki = !newsQ || heads.isEmpty();
+        if (useWiki) {
+            List<WikipediaClient.Article> wiki = articles.exceptionally(e -> List.of()).join();
+            if (!wiki.isEmpty()) sb.append("WEB (Wikipedia):\n");
+            for (WikipediaClient.Article a : wiki) {
                 found.add(new WebSource("Wikipedia: " + a.title(), a.url()));
                 sb.append("[W").append(found.size()).append("] ").append(a.title()).append(": ").append(a.summary()).append("\n\n");
             }
-            // "Who is the current…", "who won the last…": add today's headlines, which are newer than Wikipedia.
-            if (com.mitu.ai.ai.NewsClient.isFreshFact(q)) {
-                List<com.mitu.ai.ai.NewsClient.Headline> headlines = news.headlines(q, 5);
-                if (!headlines.isEmpty()) sb.append("WEB (Google News headlines, newest first):\n");
-                for (com.mitu.ai.ai.NewsClient.Headline h : headlines) {
-                    found.add(new WebSource(h.source().isBlank() ? "Google News" : h.source(), h.url()));
-                    sb.append("[W").append(found.size()).append("] ").append(h.title())
-                      .append(h.published().isBlank() ? "" : " (" + h.published() + ")").append("\n");
-                }
-            }
+        } else {
+            articles.cancel(false);
         }
+        if (!heads.isEmpty()) sb.append("WEB (Google News headlines, newest first):\n");
+        for (com.mitu.ai.ai.NewsClient.Headline h : heads) {
+            found.add(new WebSource(h.source().isBlank() ? "Google News" : h.source(), h.url()));
+            sb.append("[W").append(found.size()).append("] ").append(h.title())
+              .append(h.published().isBlank() ? "" : " (" + h.published() + ")").append("\n");
+        }
+        return new WebContext(sb.toString(), found);
+    }
+
+    /** Answers with the web pages found (waiting at most what is left of the web budget). */
+    private GeminiClient.Answer withWeb(String system, List<Turn> past, String prompt, CompletableFuture<WebContext> pending, Consumer<String> onToken) {
+        WebContext ctx = pending == null ? WebContext.NONE : pending.join();
+        if (ctx == WebContext.TOO_SLOW) Trace.mark("web pages too slow, answered without them");
+        List<WebSource> found = ctx.found();
         if (found.isEmpty()) return ai.generate(system, withTurn(past, prompt), false, onToken);
-        String answer = ai.generate(system, withTurn(past, sb + "\n" + prompt), false, onToken).text();
+        String answer = ai.generate(system, withTurn(past, ctx.text() + "\n" + prompt), false, onToken).text();
         // Citations come as [W1], [W1][W2] or [W1, W2]: collect every W number.
         Set<Integer> nums = new HashSet<>();
         Matcher m = WEB_CITATION.matcher(answer);
@@ -336,8 +400,11 @@ public class ChatService {
     private float[] queryVector(String q, String owner) {
         if (!ai.isConfigured() || documents.store().isEmpty(owner)) return null;
         try {
-            return ai.embedQuery(q);
+            float[] v = ai.embedQuery(q);
+            Trace.mark("question embedded");
+            return v;
         } catch (AiException e) {
+            Trace.mark("embedding failed, keyword search only");
             return null; // keyword search still works
         }
     }

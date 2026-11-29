@@ -1,5 +1,26 @@
 # Changelog
 
+## 29 Nov 2026: faster answers
+
+Live answers took 5 to 32 seconds before the first word, and the first word came only just before the
+last. The causes, and the fixes:
+
+- **Less thinking.** Newer Gemini models think before they write. Chat answers now ask for the least
+  thinking each model allows (`thinkingLevel: minimal` on Gemini 3 and later, `thinkingBudget: 0` on 2.5
+  Flash). A model that refuses the setting is asked again without it, and remembered.
+- **The web only when it's needed.** Every question used to try Google Search first (refused on the free
+  key, then retried every 10 minutes and after every restart) and then wait for Wikipedia, one request
+  after another. Now only questions about today's world (news, "current…", "who won…") use the web, never
+  when your documents answer the question. The lookups run in parallel with the document search, have a
+  2.5-second limit, and are cached for 10 minutes. A refused Google Search stays off for 6 hours.
+- **No second wait on a failed model.** A model that is rate-limited (429), busy (503) or gone (404) is
+  skipped for a while, so the next question goes straight to one that works.
+- **Connections are reused.** One shared HTTP/2 client for Gemini, Wikipedia and Google News, instead of a
+  new connection and TLS handshake for almost every request. Wikipedia and News wait at most 4 s (was 8 s).
+- **Where the time went.** Each answer sends a `timing` event (first word, total, each step) and logs one
+  line, so a slow answer shows its cause. In the page it is kept in `window.mituTiming`.
+- Offline answers appear in about a third of a second instead of a full second.
+
 ## 29 Nov 2026: version 3, a professional chat
 
 A redesign of the chat, plus share links and syncing between devices.

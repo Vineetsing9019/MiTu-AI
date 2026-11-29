@@ -2,6 +2,7 @@ package com.mitu.ai.web;
 
 import com.mitu.ai.ai.GeminiClient;
 import com.mitu.ai.ai.GeminiProperties;
+import com.mitu.ai.ai.Trace;
 import com.mitu.ai.art.ArtService;
 import com.mitu.ai.chat.ChatService;
 import com.mitu.ai.rag.DocumentInfo;
@@ -16,6 +17,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -57,6 +60,7 @@ import java.util.concurrent.TimeUnit;
 @Tag(name = "MiTu", description = "Chat with your documents, manage them, make art")
 public class ApiController {
 
+    private static final Logger log = LoggerFactory.getLogger(ApiController.class);
     static final String USER_HEADER = "X-Mitu-User";
     private static final java.util.regex.Pattern USER_ID = java.util.regex.Pattern.compile("[A-Za-z0-9-]{8,64}");
 
@@ -117,14 +121,20 @@ public class ApiController {
         String requestId = MDC.get(RequestIdFilter.MDC_KEY);
         streams.submit(() -> {
             MDC.put(RequestIdFilter.MDC_KEY, requestId);
+            Trace trace = Trace.begin();
             try {
                 ChatService.Reply reply = chat.ask(owner, req.sessionId(), req.question(), token -> {
+                    trace.firstToken();
                     try {
                         emitter.send(SseEmitter.event().name("token").data(Map.of("t", token)));
                     } catch (IOException e) {
                         throw new IllegalStateException("The visitor closed the page", e);
                     }
                 });
+                // Where the time went (shown in the log, and sent to the page for anyone who wants to look).
+                Map<String, Object> timing = Map.of("firstWordMs", trace.firstTokenMs(), "totalMs", trace.elapsedMs(), "steps", trace.steps());
+                log.info("Answered in {} ms (first word {} ms, mode {}): {}", trace.elapsedMs(), trace.firstTokenMs(), reply.mode(), trace.steps());
+                emitter.send(SseEmitter.event().name("timing").data(timing));
                 emitter.send(SseEmitter.event().name("done").data(reply));
                 emitter.complete();
             } catch (Exception e) {
@@ -135,6 +145,7 @@ public class ApiController {
                     emitter.completeWithError(e);
                 }
             } finally {
+                Trace.end();
                 MDC.remove(RequestIdFilter.MDC_KEY);
             }
         });
