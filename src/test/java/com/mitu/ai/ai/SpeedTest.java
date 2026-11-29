@@ -72,7 +72,7 @@ class SpeedTest {
     }
 
     private GeminiClient client(String models) {
-        return new GeminiClient(new GeminiProperties("fake-key", models, "embed-model", "img"), json, base);
+        return new GeminiClient(new GeminiProperties("fake-key", models, "embed-model"), json, base);
     }
 
     @Test
@@ -169,23 +169,4 @@ class SpeedTest {
         assertThat(GeminiClient.limitWaitMs("{\"error\":{\"code\":429}}")).isEqualTo(60_000); // nothing said: a minute
     }
 
-    @Test
-    void thePictureLimitIsAnsweredAtOnceWithTheWait() {
-        assertThat(FreeImageClient.retryAfterSeconds("Free limit reached: 1 image every 45 seconds per IP. Retry after 18s")).isEqualTo(18);
-        assertThat(FreeImageClient.retryAfterSeconds("busy")).isEqualTo(45);
-        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(5_000_000);
-        FreeImageClient images = new FreeImageClient();
-        images.clock = now::get;
-        images.checkReady(); // nothing made yet: ready
-        try {
-            var f = FreeImageClient.class.getDeclaredField("nextAllowedAt");
-            f.setAccessible(true);
-            f.setLong(images, now.get() + 18_000); // as after "Retry after 18s"
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-        assertThatThrownBy(images::checkReady).isInstanceOf(AiException.class).hasMessageContaining("Ready again in about 18 s");
-        now.addAndGet(18_000);
-        images.checkReady(); // free again
-    }
 }

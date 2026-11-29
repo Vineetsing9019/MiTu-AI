@@ -32,12 +32,12 @@ class ApiTest {
     MockMvc mvc;
 
     @Test
-    void statusShowsOfflineModeAndStyles() throws Exception {
+    void statusShowsOfflineMode() throws Exception {
         mvc.perform(get("/api/status"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("MiTu AI Assistant"))
                 .andExpect(jsonPath("$.aiOn").value(false))
-                .andExpect(jsonPath("$.styles[0].id").value("ANIME"));
+                .andExpect(jsonPath("$.styles").doesNotExist()); // no picture features any more
     }
 
     @Test
@@ -54,10 +54,9 @@ class ApiTest {
     }
 
     @Test
-    void artWithoutKeyTellsThePageToUseTheOfflineFilter() throws Exception {
+    void thePictureEndpointIsGone() throws Exception {
         mvc.perform(multipart("/api/art").file(new MockMultipartFile("photo", "me.png", "image/png", new byte[] {1, 2, 3})))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.offline").value(true));
+                .andExpect(status().is4xxClientError());
     }
 
     @Test

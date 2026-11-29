@@ -3,7 +3,6 @@ package com.mitu.ai.web;
 import com.mitu.ai.ai.GeminiClient;
 import com.mitu.ai.ai.GeminiProperties;
 import com.mitu.ai.ai.Trace;
-import com.mitu.ai.art.ArtService;
 import com.mitu.ai.chat.ChatService;
 import com.mitu.ai.rag.DocumentInfo;
 import com.mitu.ai.rag.DocumentService;
@@ -57,7 +56,7 @@ import java.util.concurrent.TimeUnit;
  */
 @RestController
 @RequestMapping("/api")
-@Tag(name = "MiTu", description = "Chat with your documents, manage them, make art")
+@Tag(name = "MiTu", description = "Chat with your documents and manage them")
 public class ApiController {
 
     private static final Logger log = LoggerFactory.getLogger(ApiController.class);
@@ -72,16 +71,14 @@ public class ApiController {
     private final GeminiProperties props;
     private final DocumentService documents;
     private final ChatService chat;
-    private final ArtService art;
     /** Streamed answers run on Java 21 virtual threads: thousands can wait on the AI without tying up a thread each. */
     private final ExecutorService streams = Executors.newVirtualThreadPerTaskExecutor();
 
-    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat, ArtService art) {
+    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat) {
         this.ai = ai;
         this.props = props;
         this.documents = documents;
         this.chat = chat;
-        this.art = art;
     }
 
     /** The visitor's workspace id, or "guest" when the browser sent none (or a malformed one). */
@@ -90,15 +87,13 @@ public class ApiController {
     }
 
     @GetMapping("/status")
-    @Operation(summary = "Is the AI on, which models, which art styles")
+    @Operation(summary = "Is the AI on, and which model answers")
     public Map<String, Object> status(@RequestHeader(value = USER_HEADER, required = false) String user) {
         return Map.of(
                 "name", "MiTu AI Assistant",
                 "aiOn", ai.isConfigured(),
                 "chatModel", GeminiClient.primary(props.chatModel()),
-                "imageModel", GeminiClient.primary(props.imageModel()),
-                "documents", documents.list(owner(user)).size(),
-                "styles", art.styles());
+                "documents", documents.list(owner(user)).size());
     }
 
     @PostMapping("/chat")
@@ -252,15 +247,4 @@ public class ApiController {
         return search.counters().stream().mapToDouble(Counter::count).sum();
     }
 
-    @PostMapping(value = "/art", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Turn a photo into art (needs a paid Gemini key; 503 + offline=true otherwise)")
-    public ResponseEntity<byte[]> art(@RequestParam("photo") MultipartFile photo,
-                                      @RequestParam(value = "style", required = false) String style) throws IOException {
-        ArtService.Result r = art.create(photo.getBytes(), photo.getContentType(), ArtService.Style.from(style));
-        return ResponseEntity.ok()
-                .header("X-Mitu-Engine", r.engine()) // "gemini" (edits the photo) or "free" (describe + paint)
-                .header("Access-Control-Expose-Headers", "X-Mitu-Engine")
-                .contentType(MediaType.parseMediaType(r.image().mimeType()))
-                .body(r.image().bytes());
-    }
 }

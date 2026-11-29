@@ -1,4 +1,4 @@
-/* MiTu AI – web page logic: chat, documents and anime art. */
+/* MiTu AI – web page logic: chat and documents. */
 const $ = (s) => document.querySelector(s);
 
 /* One line-icon set for every button the script draws (same style as the icons in index.html). */
@@ -69,7 +69,6 @@ async function loadStatus() {
     pill.textContent = s.aiOn ? '● Online' : '● Offline mode';
     pill.title = s.aiOn ? `AI on · ${s.chatModel}` : 'No API key: answers come straight from your documents';
     pill.className = 'pill ' + (s.aiOn ? 'on' : 'off');
-    renderStyles(s.styles);
   } catch {
     $('#status').textContent = 'Server not reachable';
   }
@@ -481,7 +480,7 @@ async function streamAsk(question, bubble, signal) {
   // Draw the answer as formatted text while it streams, at most once per frame, with a blinking caret.
   const draw = () => {
     frame = 0;
-    live.innerHTML = /^\W*IMAGE\W*:/i.test(text) ? '<p>🎨 Painting your picture…</p>' : markdown(text) + '<span class="caret"></span>';
+    live.innerHTML = markdown(text) + '<span class="caret"></span>';
     const lastBlock = live.lastElementChild?.previousElementSibling;
     if (lastBlock && /^(P|LI)$/.test(lastBlock.tagName)) lastBlock.appendChild(live.lastElementChild); // caret at the end of the text
     follow();
@@ -561,10 +560,9 @@ function lastQuestion() {
    seconds with no answer the step says it is waking up, with a countdown. */
 function startSteps(typing, question) {
   const step = typing.querySelector('.step');
-  const art = /\b(draw|paint|picture|image|anime)\b/i.test(question);
   const plan = [
-    [0, art ? 'Getting the brushes ready…' : 'Thinking…'],
-    [1200, art ? 'Painting your picture…' : 'Searching your documents…'],
+    [0, 'Thinking…'],
+    [1200, 'Searching your documents…'],
     [3500, 'Writing the answer…'],
   ];
   const timers = plan.map(([ms, text]) => setTimeout(() => { if (step.isConnected) step.textContent = text; }, ms));
@@ -627,21 +625,15 @@ async function ask(question, retry = false) {
         })
         .join('') + '</div>';
     }
-    if (data.image) {
-      html += `<div class="gen"><div class="gen-busy"><div class="spinner"></div>Painting your picture… (about 10 s)</div>
-        <img alt="Picture made by MiTu" src="${esc(data.image)}"></div>
-        <a class="secondary small-btn" href="${esc(data.image)}" target="_blank" rel="noopener">Open full size</a>`;
-    }
     if (data.web?.length) {
       html += '<div class="sources">' + data.web
         .map((w) => `<a class="source web" href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(w.title)}</a>`)
         .join('') + '</div>';
     }
-    // A label only where it tells you something: answers from the web, offline answers and pictures.
+    // A label only where it tells you something: answers from the web and offline answers.
     const label = {
       ai: data.web?.length ? 'Also used a web search' : '',
       web: 'Answered with a web search',
-      image: 'Picture made with AI (free: Pollinations.ai)',
       offline: 'Offline answer: the best matching passages',
     }[data.mode] || '';
     html += `<div class="acts" data-mode="${esc(data.mode)}">
@@ -652,17 +644,11 @@ async function ask(question, retry = false) {
       <button type="button" class="act" data-act="regen" aria-label="Regenerate" title="Regenerate this answer">${ICON.retry}</button>
       ${label ? `<span class="mode">${label}</span>` : ''}
     </div>`;
-    if (data.mode !== 'image' && data.mode !== 'offline') {
+    if (data.mode !== 'offline') {
       html += `<div class="follow-ups">${FOLLOW_UPS.map((q) => `<button type="button" class="qchip">${q}</button>`).join('')}</div>`;
     }
     bubble.innerHTML = html;
     saveMsg('bot', html, Number(typing.dataset.t), data.answer); // same time as the row, so Regenerate can find it
-    const img = bubble.querySelector('.gen img');
-    if (img) {
-      const genBusy = bubble.querySelector('.gen-busy');
-      img.addEventListener('load', () => { genBusy.remove(); follow(); });
-      img.addEventListener('error', () => { genBusy.textContent = '⚠ The free picture service is busy. Ask me again in a moment.'; img.remove(); });
-    }
     if (settings.autoRead && 'speechSynthesis' in window) speakAnswer(bubble, bubble.querySelector('[data-act=listen]'));
   } catch (e) {
     stopSteps();
@@ -1008,18 +994,13 @@ document.addEventListener('keydown', (e) => {
 
 $('#historySearch').addEventListener('input', renderHistory);
 
-// Paste a picture into the box to turn it into anime art, or a document to attach it.
+// Paste a document into the box to attach it. (MiTu reads documents, not pictures.)
 $('#question').addEventListener('paste', (e) => {
   const file = [...(e.clipboardData?.files || [])][0];
   if (!file) return;
   e.preventDefault();
-  if (file.type.startsWith('image/')) {
-    document.querySelector('.tab[data-tab="art"]').click();
-    choosePhoto(file);
-    toast('Picture added to Anime Art: pick a style and tap Create art');
-  } else {
-    uploadPdf(file, true);
-  }
+  if (file.type.startsWith('image/')) toast('MiTu reads documents, not pictures: attach a PDF, Word or text file');
+  else uploadPdf(file, true);
 });
 
 // No internet: a banner at the top, and the failed question is sent again when the internet is back.
@@ -1233,264 +1214,6 @@ function dropZone(el, onFile) {
   el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('over'); });
   el.addEventListener('dragleave', () => el.classList.remove('over'));
   el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.remove('over'); onFile(e.dataTransfer.files[0]); });
-}
-
-// ---------- anime art ----------
-let style = 'ANIME';
-let artMode = 'ai'; // 'ai' = AI repaint on the server, 'face' = the real photo through the in-browser filter
-document.querySelectorAll('.mode-btn').forEach((b) => b.addEventListener('click', () => {
-  artMode = b.dataset.mode;
-  document.querySelectorAll('.mode-btn').forEach((x) => {
-    x.classList.toggle('active', x === b);
-    x.setAttribute('aria-checked', String(x === b));
-  });
-}));
-let photoFile = null;
-
-function renderStyles(styles) {
-  const box = $('#styles');
-  box.innerHTML = '';
-  for (const s of styles) {
-    const b = document.createElement('button');
-    b.className = 'style' + (s.id === style ? ' active' : '');
-    b.textContent = s.label;
-    b.addEventListener('click', () => {
-      style = s.id;
-      box.querySelectorAll('.style').forEach((x) => x.classList.toggle('active', x === b));
-    });
-    box.appendChild(b);
-  }
-}
-
-/* Every photo (gallery, drop or camera) is redrawn as a JPEG of at most 1600 px, so big phone
-   photos upload fast and any format the browser can show is accepted. */
-async function choosePhoto(file) {
-  if (!file) return;
-  $('#artNote').textContent = '';
-  let jpeg;
-  try {
-    const img = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(img.width * scale);
-    c.height = Math.round(img.height * scale);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
-    jpeg = new File([blob], (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
-  } catch {
-    $('#artNote').textContent = "This browser can't open that picture. Try a JPG or PNG photo.";
-    return;
-  }
-  photoFile = jpeg;
-  $('#before').src = URL.createObjectURL(jpeg);
-  $('#after').removeAttribute('src');
-  $('#download').hidden = true;
-  $('#makeArt').disabled = false;
-}
-
-// ---------- camera ----------
-let camStream = null;
-function closeCamera() {
-  camStream?.getTracks().forEach((t) => t.stop());
-  camStream = null;
-  $('#cam').hidden = true;
-}
-$('#useCamera').addEventListener('click', async () => {
-  // Phones: the camera app via the file input. Laptops: a live webcam preview.
-  const phone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  if (phone || !navigator.mediaDevices?.getUserMedia) { $('#cameraInput').click(); return; }
-  try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 } }, audio: false });
-    $('#camVideo').srcObject = camStream;
-    $('#cam').hidden = false;
-  } catch {
-    $('#artNote').textContent = 'Camera blocked or not found. Allow camera access in the browser (🔒 next to the address), or choose a photo instead.';
-  }
-});
-$('#camCancel').addEventListener('click', closeCamera);
-$('#cam').addEventListener('click', (e) => { if (e.target.id === 'cam') closeCamera(); });
-$('#camSnap').addEventListener('click', () => {
-  const v = $('#camVideo');
-  if (v.videoWidth < 16) { $('#artNote').textContent = 'The camera is still starting. Try again in a second.'; return; }
-  const c = document.createElement('canvas');
-  c.width = v.videoWidth;
-  c.height = v.videoHeight;
-  const ctx = c.getContext('2d');
-  ctx.translate(c.width, 0); // save it the way the user saw it (mirrored, like a selfie)
-  ctx.scale(-1, 1);
-  ctx.drawImage(v, 0, 0);
-  c.toBlob((blob) => { closeCamera(); choosePhoto(new File([blob], 'camera.jpg', { type: 'image/jpeg' })); }, 'image/jpeg', 0.92);
-});
-$('#cameraInput').addEventListener('change', (e) => { choosePhoto(e.target.files[0]); e.target.value = ''; });
-$('#photo').addEventListener('change', (e) => { choosePhoto(e.target.files[0]); e.target.value = ''; });
-dropZone($('#photoDrop'), choosePhoto);
-
-$('#makeArt').addEventListener('click', async () => {
-  if (!photoFile) return;
-  $('#makeArt').disabled = true;
-  $('#artBusy').hidden = false;
-  $('#artNote').textContent = '';
-  try {
-    let blob = null;
-    if (aiOn && artMode === 'ai') {
-      const form = new FormData();
-      form.append('photo', photoFile);
-      form.append('style', style);
-      let res;
-      try {
-        res = await fetch('/api/art', { method: 'POST', body: form });
-      } catch (e) {
-        throw networkError(e);
-      }
-      if (res.ok) {
-        blob = await res.blob();
-        $('#artNote').textContent = res.headers.get('X-Mitu-Engine') === 'free'
-          ? '✨ Free AI art: Gemini described your photo, then Pollinations.ai painted it in this style. (A new painting of the scene, not an edit of your exact photo.)'
-          : '✨ Painted by the AI image model from your photo.';
-      } else {
-        const err = await res.json().catch(() => ({}));
-        $('#artNote').textContent = `${err.message || 'AI art failed.'} Used MiTu's offline filter instead.`;
-      }
-    }
-    if (!blob) {
-      blob = await offlineArt(photoFile, style);
-      if (artMode === 'face') $('#artNote').textContent = '🙂 Your real photo, styled in the browser: your face stays exactly the same.';
-      else if (!aiOn) $('#artNote').textContent = "Made with MiTu's offline filter. Add a Gemini key for full AI art.";
-    }
-    const url = URL.createObjectURL(blob);
-    $('#after').src = url;
-    $('#download').href = url;
-    $('#download').hidden = false;
-  } catch (e) {
-    $('#artNote').textContent = '⚠ ' + e.message;
-  } finally {
-    $('#artBusy').hidden = true;
-    $('#makeArt').disabled = false;
-  }
-});
-
-/* Offline art: image processing in the browser, so the feature works with no AI key.
-   Smooths the photo, reduces it to flat colour bands, warms and brightens it, then
-   draws ink outlines found with a Sobel edge detector. */
-async function offlineArt(file, styleId) {
-  const img = await createImageBitmap(file);
-  const max = 1024;
-  const scale = Math.min(1, max / Math.max(img.width, img.height));
-  const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-  if (styleId === 'PIXEL') {
-    const small = document.createElement('canvas');
-    const pw = 96, ph = Math.max(1, Math.round(96 * h / w));
-    small.width = pw; small.height = ph;
-    small.getContext('2d').drawImage(img, 0, 0, pw, ph);
-    const sctx = small.getContext('2d');
-    const d = sctx.getImageData(0, 0, pw, ph);
-    posterize(d.data, 5); saturate(d.data, 1.3, 1.05);
-    sctx.putImageData(d, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(small, 0, 0, w, h);
-    return toBlob(canvas);
-  }
-
-  ctx.drawImage(img, 0, 0, w, h);
-  const src = ctx.getImageData(0, 0, w, h);
-  const gray = toGray(src.data, w, h);
-  const out = new ImageData(new Uint8ClampedArray(src.data), w, h);
-  const p = {
-    ANIME: { blur: 5, radius: 3, levels: 8, sat: 1.3, light: 1.1, edge: 14, ink: 0.8, warm: 8 },
-    WATERCOLOR: { blur: 6, radius: 3, levels: 10, sat: 1.15, light: 1.12, edge: 0, ink: 0, warm: 6 },
-    COMIC: { blur: 4, radius: 2, levels: 4, sat: 1.6, light: 1.0, edge: 10, ink: 1, warm: 0 },
-  }[styleId] || { blur: 5, radius: 3, levels: 8, sat: 1.3, light: 1.1, edge: 14, ink: 0.8, warm: 8 };
-
-  if (styleId === 'SKETCH') {
-    const soft = new ImageData(new Uint8ClampedArray(src.data), w, h);
-    boxBlur(soft.data, w, h, 1);
-    const edges = sobel(toGray(soft.data, w, h), w, h);
-    for (let i = 0; i < w * h; i++) {
-      const v = 255 - Math.min(255, edges[i] * 6);
-      const shade = 0.75 * v + 0.25 * (gray[i] > 140 ? 255 : gray[i] + 60);
-      const n = (Math.random() - 0.5) * 14;
-      out.data[i * 4] = out.data[i * 4 + 1] = out.data[i * 4 + 2] = shade + n;
-    }
-  } else {
-    // Smooth first (flat painted areas), then find outlines on the smooth picture so noise
-    // and skin texture don't turn into lines.
-    for (let k = 0; k < p.blur; k++) boxBlur(out.data, w, h, p.radius);
-    const smoothEdges = sobel(toGray(out.data, w, h), w, h);
-    posterize(out.data, p.levels);
-    saturate(out.data, p.sat, p.light, p.warm);
-    if (p.edge) {
-      const edges = smoothEdges;
-      for (let i = 0; i < w * h; i++) {
-        if (edges[i] > p.edge) {
-          const a = p.ink * Math.min(1, (edges[i] - p.edge) / 20 + 0.35);
-          for (let c = 0; c < 3; c++) out.data[i * 4 + c] = out.data[i * 4 + c] * (1 - a) + 30 * a;
-        }
-      }
-    }
-    if (styleId === 'WATERCOLOR') {
-      for (let i = 0; i < out.data.length; i += 4) {
-        const n = (Math.random() - 0.5) * 18;
-        out.data[i] += n; out.data[i + 1] += n; out.data[i + 2] += n;
-      }
-    }
-  }
-  ctx.putImageData(out, 0, 0);
-  return toBlob(canvas);
-}
-
-function toBlob(canvas) { return new Promise((r) => canvas.toBlob(r, 'image/png')); }
-function toGray(d, w, h) {
-  const g = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
-  return g;
-}
-function sobel(g, w, h) {
-  const e = new Float32Array(w * h);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      const gx = -g[i - w - 1] - 2 * g[i - 1] - g[i + w - 1] + g[i - w + 1] + 2 * g[i + 1] + g[i + w + 1];
-      const gy = -g[i - w - 1] - 2 * g[i - w] - g[i - w + 1] + g[i + w - 1] + 2 * g[i + w] + g[i + w + 1];
-      e[i] = Math.sqrt(gx * gx + gy * gy) / 4;
-    }
-  }
-  return e;
-}
-function boxBlur(d, w, h, r) {
-  const tmp = new Uint8ClampedArray(d.length);
-  for (let pass = 0; pass < 2; pass++) {
-    const from = pass === 0 ? d : tmp, to = pass === 0 ? tmp : d;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        let rs = 0, gs = 0, bs = 0, n = 0;
-        for (let k = -r; k <= r; k++) {
-          const xx = pass === 0 ? Math.min(w - 1, Math.max(0, x + k)) : x;
-          const yy = pass === 0 ? y : Math.min(h - 1, Math.max(0, y + k));
-          const j = (yy * w + xx) * 4;
-          rs += from[j]; gs += from[j + 1]; bs += from[j + 2]; n++;
-        }
-        const i = (y * w + x) * 4;
-        to[i] = rs / n; to[i + 1] = gs / n; to[i + 2] = bs / n; to[i + 3] = from[i + 3];
-      }
-    }
-  }
-}
-function posterize(d, levels) {
-  if (!levels) return;
-  const step = 255 / (levels - 1);
-  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] / step) * step;
-}
-function saturate(d, sat, light, warm = 0) {
-  for (let i = 0; i < d.length; i += 4) {
-    const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
-    d[i] = (avg + (d[i] - avg) * sat) * light + warm;
-    d[i + 1] = (avg + (d[i + 1] - avg) * sat) * light + warm * 0.4;
-    d[i + 2] = (avg + (d[i + 2] - avg) * sat) * light - warm * 0.3;
-  }
 }
 
 restoreChat();

@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ResilienceTest {
 
     private GeminiClient client(AtomicLong now) {
-        GeminiClient c = new GeminiClient(new GeminiProperties("test-key", "m", "e", "i"), new ObjectMapper());
+        GeminiClient c = new GeminiClient(new GeminiProperties("test-key", "m", "e"), new ObjectMapper());
         c.clock = now::get;
         return c;
     }
@@ -56,7 +56,7 @@ class ResilienceTest {
 
     @Test
     void withoutAKeyNothingIsCalled() {
-        GeminiClient c = new GeminiClient(new GeminiProperties("", "m", "e", "i"), new ObjectMapper());
+        GeminiClient c = new GeminiClient(new GeminiProperties("", "m", "e"), new ObjectMapper());
         assertThatThrownBy(() -> c.embedQuery("hi")).isInstanceOf(AiException.class).hasMessageContaining("No Gemini API key");
         assertThat(c.breakerOpen()).isFalse();
     }

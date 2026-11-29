@@ -1,5 +1,19 @@
 # Changelog
 
+## 29 Nov 2026: just the chat assistant
+
+The picture features are gone. They relied on free picture services whose results weren't good enough,
+and MiTu is better as a focused, fast document and chat assistant.
+
+- Removed: the Anime Art tab (styles, camera, offline filter), drawing pictures in chat, `POST /api/art`,
+  `ArtService`, the free picture client and the image-model setting (`GEMINI_IMAGE_MODEL`).
+- Asked to draw, MiTu now says it doesn't make pictures and offers a vivid description, or a ready prompt
+  for an image tool. Pasting a photo into the chat says MiTu reads documents.
+- The "Draw" starter card is now "Code help" (a Java program, explained).
+- Scanned PDFs are still read with Gemini's OCR (that was never part of the art feature).
+- The first question after a restart is quicker: the server opens its connection to Google as soon as it
+  starts, and keeps it open every 4 minutes (it lists one model, so no answer quota is used).
+
 ## 29 Nov 2026: faster answers
 
 Live answers took 5 to 32 seconds before the first word, and the first word came only just before the

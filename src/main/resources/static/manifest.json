@@ -1,7 +1,7 @@
 {
   "name": "MiTu AI Assistant",
   "short_name": "MiTu",
-  "description": "Chat with your PDFs and get answers with page citations. Turn photos into anime-style art.",
+  "description": "Chat with your PDFs and get answers with page citations.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f6f5fb",

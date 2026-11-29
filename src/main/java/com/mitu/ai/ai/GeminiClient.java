@@ -28,7 +28,7 @@ import java.util.function.LongSupplier;
 
 /**
  * Talks to Google's Gemini REST API: text answers (optionally grounded with Google Search, optionally
- * streamed word by word), embeddings (for document search), photo descriptions, OCR and image editing.
+ * streamed word by word), embeddings (for document search), and reading scanned pages (OCR).
  * Every call needs an API key; without one MiTu falls back to its offline modes.
  *
  * <p>Resilience, in three layers:
@@ -54,9 +54,6 @@ public class GeminiClient {
 
     /** One turn of a conversation: role is "user" or "model". */
     public record Turn(String role, String text) {}
-
-    /** A generated picture. */
-    public record Image(String mimeType, byte[] bytes) {}
 
     /** A web page an answer was based on. */
     public record WebSource(String title, String url) {}
@@ -98,6 +95,21 @@ public class GeminiClient {
         // One shared HTTP/2 client: questions reuse an open connection instead of a new TLS handshake each time.
         this.http = RestClient.builder().requestFactory(Http.factory(java.time.Duration.ofSeconds(120))).build();
         this.streamHttp = RestClient.builder().requestFactory(Http.factory(java.time.Duration.ofSeconds(25))).build();
+    }
+
+    /**
+     * Opens (or keeps open) the connection to Google, so a visitor's first question doesn't pay for it. On
+     * Render's small free CPU the first secure connection took about 5 s. Lists one model: no answer quota used.
+     */
+    public void warmUp() {
+        if (!isConfigured()) return;
+        try {
+            http.get().uri(URI.create(base.replaceAll("/+$", "") + "?pageSize=1"))
+                    .header("x-goog-api-key", props.apiKey())
+                    .retrieve().toBodilessEntity();
+        } catch (Exception e) {
+            log.debug("Warm-up call failed: {}", e.toString());
+        }
     }
 
     public boolean isConfigured() {
@@ -246,34 +258,6 @@ public class GeminiClient {
         return text.trim();
     }
 
-    /** Sends a photo with an instruction and returns the redrawn picture (needs a paid plan). */
-    public Image editImage(byte[] photo, String mimeType, String instruction) {
-        ObjectNode body = json.createObjectNode();
-        ArrayNode parts = body.putArray("contents").addObject().putArray("parts");
-        ObjectNode inline = parts.addObject().putObject("inlineData");
-        inline.put("mimeType", mimeType);
-        inline.put("data", Base64.getEncoder().encodeToString(photo));
-        parts.addObject().put("text", instruction);
-        ArrayNode modalities = body.putObject("generationConfig").putArray("responseModalities");
-        modalities.add("TEXT");
-        modalities.add("IMAGE");
-        JsonNode res;
-        try {
-            res = postWithFallback(props.imageModel(), ":generateContent", body);
-        } catch (AiException e) {
-            if (e.status == 429) throw new AiException("AI image editing needs billing turned on for your Gemini key (it is not in the free plan).", 429);
-            throw e;
-        }
-        for (JsonNode part : res.path("candidates").path(0).path("content").path("parts")) {
-            JsonNode data = part.has("inlineData") ? part.get("inlineData") : part.path("inline_data");
-            if (data.has("data")) {
-                String mime = data.has("mimeType") ? data.get("mimeType").asText() : data.path("mime_type").asText("image/png");
-                return new Image(mime, Base64.getDecoder().decode(data.get("data").asText()));
-            }
-        }
-        throw new AiException("The image model did not return a picture.");
-    }
-
     /** True when a status means "try the next model". */
     private static boolean fallThrough(int status) {
         return status == 404 || status == 429 || status == 503;
@@ -362,10 +346,9 @@ public class GeminiClient {
      */
     private final Map<String, Long> coolingUntil = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** Which quota a request uses: "+search" with Google Search, "+image" for pictures, "" for plain answers. */
+    /** Which quota a request uses: "+search" with Google Search, "" for plain answers. */
     static String lane(ObjectNode body) {
         if (body.has("tools")) return "+search";
-        if (body.path("generationConfig").has("responseModalities")) return "+image";
         return "";
     }
 

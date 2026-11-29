@@ -32,7 +32,7 @@ class FakeGeminiTest {
         server.createContext("/", this::handle);
         server.start();
         String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-        client = new GeminiClient(new GeminiProperties("fake-key", "busy-model,good-model", "embed-model", "img"), new ObjectMapper(), base);
+        client = new GeminiClient(new GeminiProperties("fake-key", "busy-model,good-model", "embed-model"), new ObjectMapper(), base);
     }
 
     @AfterEach

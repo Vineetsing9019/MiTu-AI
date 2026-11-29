@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MiTu AI Assistant</title>
-  <meta name="description" content="MiTu AI: chat with your PDFs and turn photos into anime-style art.">
+  <meta name="description" content="MiTu AI: chat with your PDFs, Word and text files, with answers that cite the page.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236d5dfc'/%3E%3Ctext x='32' y='42' font-size='30' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'%3EM%3C/text%3E%3C/svg%3E">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#6d5dfc">
@@ -16,7 +16,7 @@
       <div class="logo">M</div>
       <div>
         <h1>MiTu <span>AI</span></h1>
-        <p>Your document & art assistant</p>
+        <p>Your document assistant</p>
       </div>
     </div>
     <div class="top-right">
@@ -28,7 +28,6 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="chat" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg> Chat</button>
     <button class="tab" data-tab="docs" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg> Documents</button>
-    <button class="tab" data-tab="art" role="tab"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.9 1.2-1.8-.6-1.3.3-2.2 1.6-2.2H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></svg> Anime Art</button>
   </nav>
 
   <main>
@@ -93,7 +92,7 @@
               <button type="button" class="starter" data-q="Summarise my document"><b>Summarise</b><span>my document in a few lines</span></button>
               <button type="button" class="starter" data-q="What are the key points?"><b>Key points</b><span>the main ideas, as a list</span></button>
               <button type="button" class="starter" data-q="Make 5 interview questions from it"><b>Interview prep</b><span>5 questions from my file</span></button>
-              <button type="button" class="starter" data-q="Draw a cute cat in anime style"><b>Draw</b><span>a cute cat in anime style</span></button>
+              <button type="button" class="starter" data-q="Write a Java program to check if a word is a palindrome, and explain it"><b>Code help</b><span>a Java program, explained</span></button>
             </div>
           </div>
 
@@ -158,47 +157,8 @@
       <ul id="docList" class="doc-list"><li class="empty">No documents yet.</li></ul>
     </section>
 
-    <!-- ART -->
-    <section id="art" class="panel">
-      <div class="art-grid">
-        <div class="card">
-          <label id="photoDrop" class="drop small">
-            <input type="file" id="photo" accept="image/*" hidden>
-            <div class="drop-icon">🖼️</div>
-            <b>Choose a photo</b>
-            <span>or drop one here</span>
-          </label>
-          <button type="button" id="useCamera" class="secondary wide">📸 Use camera</button>
-          <input type="file" id="cameraInput" accept="image/*" capture="user" hidden>
-          <div class="artmode" role="radiogroup" aria-label="How to make the art">
-            <button type="button" class="mode-btn active" data-mode="ai" role="radio" aria-checked="true">✨ AI repaint<small>new AI picture of the scene</small></button>
-            <button type="button" class="mode-btn" data-mode="face" role="radio" aria-checked="false">🙂 Keep my face<small>your real photo, cartoon-styled</small></button>
-          </div>
-          <div class="styles" id="styles"></div>
-          <button id="makeArt" class="primary wide" disabled>✨ Create art</button>
-          <p id="artNote" class="note"></p>
-        </div>
-        <div class="compare">
-          <figure><img id="before" alt="Your photo"><figcaption>Before</figcaption></figure>
-          <figure>
-            <div id="artBusy" class="busy" hidden><div class="spinner"></div>Painting…</div>
-            <img id="after" alt="Art version"><figcaption>After</figcaption>
-          </figure>
-          <a id="download" class="secondary" download="mitu-art.png" hidden>⬇ Download</a>
-        </div>
-      </div>
-    </section>
   </main>
 
-  <div id="cam" class="cam" hidden role="dialog" aria-label="Camera">
-    <div class="cam-box">
-      <video id="camVideo" autoplay playsinline muted></video>
-      <div class="cam-actions">
-        <button type="button" id="camCancel" class="secondary">Cancel</button>
-        <button type="button" id="camSnap" class="primary">📸 Take photo</button>
-      </div>
-    </div>
-  </div>
 
   <section id="statsPanel" class="stats" hidden aria-label="Under the hood">
     <h2>📊 Under the hood <small>live from the server's Micrometer metrics, refreshed every 5 s</small></h2>

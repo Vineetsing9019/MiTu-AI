@@ -12,7 +12,7 @@ import java.io.IOException;
 /**
  * Adds standard browser security headers to every response: no MIME sniffing, no framing
  * (clickjacking), no referrer leaks, and a content security policy that only lets the page
- * load its own scripts, plus images from anywhere (AI pictures come from other sites).
+ * load its own scripts, plus images from https sites (links in answers).
  */
 @Component
 public class SecurityHeadersFilter extends OncePerRequestFilter {
@@ -27,7 +27,7 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("X-Frame-Options", "DENY");
         res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-        res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
+        res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
         res.setHeader("Content-Security-Policy", CSP);
         chain.doFilter(req, res);
     }

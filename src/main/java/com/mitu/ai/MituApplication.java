@@ -7,7 +7,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
-/** MiTu AI Assistant: chat with your documents (RAG with page citations) and turn photos into art. */
+/** MiTu AI Assistant: chat with your documents (RAG with page citations). */
 @SpringBootApplication
 @ConfigurationPropertiesScan
 @OpenAPIDefinition(info = @Info(
@@ -15,7 +15,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
         version = "2.0",
         description = "Chat with your documents (hybrid RAG with page citations, streamed answers), "
                 + "manage a private document workspace (send your workspace id in the X-Mitu-User header), "
-                + "and turn photos into art.",
+                + "share chats and sync them between devices.",
         license = @License(name = "MIT")))
 public class MituApplication {
     public static void main(String[] args) {

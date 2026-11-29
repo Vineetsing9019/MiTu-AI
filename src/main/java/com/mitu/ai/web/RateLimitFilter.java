@@ -43,7 +43,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest req) {
         String path = req.getRequestURI();
         boolean aiCall = "POST".equals(req.getMethod())
-                && (path.equals("/api/chat") || path.equals("/api/chat/stream") || path.equals("/api/art") || path.equals("/api/documents"));
+                && (path.equals("/api/chat") || path.equals("/api/chat/stream") || path.equals("/api/documents"));
         return !aiCall;
     }
 

@@ -60,10 +60,6 @@ h2 { font-size: 16px; margin: 24px 0 10px; }
 .bubble a { color: var(--accent); }
 .source.web { text-decoration: none; }
 .source.web:hover { text-decoration: underline; }
-.gen { position: relative; margin-top: 10px; min-height: 120px; border-radius: 12px; overflow: hidden; background: var(--accent-soft); max-width: 420px; }
-.gen img { display: block; width: 100%; height: auto; }
-.gen-busy { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 34px 14px; color: var(--muted); font-size: 13px; }
-.small-btn { padding: 6px 12px; font-size: 13px; margin-top: 8px; }
 .mode { display: block; font-size: 11px; color: var(--muted); margin-top: 8px; }
 .typing span { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
@@ -113,38 +109,18 @@ h2 { font-size: 16px; margin: 24px 0 10px; }
 .badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .icon-btn { border: 1px solid var(--line); background: none; border-radius: 10px; width: 34px; height: 34px; cursor: pointer; }
 
-.art-grid { display: grid; grid-template-columns: 300px 1fr; gap: 18px; align-items: start; }
-@media (max-width: 760px) { .art-grid { grid-template-columns: 1fr; } .bubble { max-width: 92%; } }
+@media (max-width: 760px) { .bubble { max-width: 92%; } }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
-#useCamera { margin-top: 10px; }
-.cam { position: fixed; inset: 0; background: rgba(0, 0, 0, .75); display: grid; place-items: center; z-index: 10; padding: 16px; }
-.cam[hidden] { display: none; }
-.cam-box { background: var(--card); border-radius: var(--radius); padding: 12px; width: min(560px, 100%); }
-.cam-box video { width: 100%; border-radius: 12px; background: #000; transform: scaleX(-1); display: block; }
-.cam-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; }
-.artmode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-.mode-btn { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 8px; cursor: pointer; font-size: 13px; font-weight: 600; text-align: center; }
-.mode-btn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; margin-top: 2px; }
-.mode-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.styles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
-.style { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 8px; cursor: pointer; font-size: 13px; }
-.style.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.compare figure { margin: 0; position: relative; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); min-height: 220px; display: flex; flex-direction: column; overflow: hidden; }
-.compare img { width: 100%; flex: 1; object-fit: contain; display: block; }
-.compare img:not([src]) { visibility: hidden; }
-.compare figcaption { font-size: 12px; color: var(--muted); padding: 8px 10px; border-top: 1px solid var(--line); }
-.compare a { grid-column: 1 / -1; justify-self: start; }
 .busy { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: color-mix(in srgb, var(--card) 85%, transparent); z-index: 1; color: var(--muted); }
 .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 480px) { .compare { grid-template-columns: 1fr; } .top { padding: 14px 16px; } main { padding: 16px; } .tabs { padding: 0 16px; } }
+@media (max-width: 480px) { .top { padding: 14px 16px; } main { padding: 16px; } .tabs { padding: 0 16px; } }
 
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px; }
 .bubble p.h { margin-top: 10px; }
 
 /* hidden must win over display:flex, or the spinner shows all the time */
-.busy[hidden], .gen-busy[hidden] { display: none; }
+.busy[hidden] { display: none; }
 
 /* Anything marked hidden stays hidden, whatever its other styles say. */
 [hidden] { display: none !important; }

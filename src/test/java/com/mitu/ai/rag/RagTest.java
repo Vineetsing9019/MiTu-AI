@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RagTest {
 
     private final ObjectMapper json = new ObjectMapper();
-    private final GeminiClient offlineAi = new GeminiClient(new GeminiProperties("", "m", "e", "i"), json);
+    private final GeminiClient offlineAi = new GeminiClient(new GeminiProperties("", "m", "e"), json);
 
     @Test
     void chunkerKeepsEveryWordAndOverlaps() {
@@ -44,15 +44,6 @@ class RagTest {
                 new Chunk("new", "cv.pdf", 2, "third", null)));
         assertThat(store.latestDocumentChunks(2)).extracting(h -> h.chunk().text()).containsExactly("first", "second");
         assertThat(new VectorStore(null, json).latestDocumentChunks(5)).isEmpty();
-    }
-
-    @Test
-    void imageRequestsAreRecognised() {
-        assertThat(ChatService.imagePrompt("IMAGE: a cat in **anime** style")).isEqualTo("a cat in anime style");
-        assertThat(ChatService.imagePrompt("**IMAGE:** a red car")).isEqualTo("a red car");
-        assertThat(ChatService.imagePrompt("Here is an IMAGE: idea")).isNull();
-        assertThat(com.mitu.ai.ai.FreeImageClient.url("a cat & dog", 512, 512))
-                .startsWith("https://image.pollinations.ai/prompt/a%20cat%20%26%20dog?width=512&height=512&nologo=true&seed=");
     }
 
     @Test

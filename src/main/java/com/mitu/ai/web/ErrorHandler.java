@@ -38,11 +38,8 @@ public class ErrorHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(AiException.class)
     public ProblemDetail ai(AiException e) {
-        boolean offline = "offline".equals(e.getMessage());
-        ProblemDetail p = problem(HttpStatus.SERVICE_UNAVAILABLE,
-                offline ? "AI image model is off (no API key). Using MiTu's offline filter." : e.getMessage());
+        ProblemDetail p = problem(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
         p.setTitle("AI unavailable");
-        p.setProperty("offline", offline);
         return p;
     }
 
