@@ -4,7 +4,8 @@
 
 Twenty small changes to the chat, all in the page (no server change):
 
-- **Stop** an answer while it's being written (Send turns into Stop). Enter does nothing until the answer is finished.
+- **Stop** an answer while it's being written (Send turns into Stop).
+- **Enter** does nothing while an answer is still coming, so a half-typed question isn't sent by accident.
 - **Try again** on any failed or stopped answer, without asking the question twice.
 - The chat **follows new text only when you're near the bottom**, so reading an older answer isn't interrupted; a **↓ Latest** button appears when you've scrolled up.
 - **Times** under each message, kept with the saved chat.
