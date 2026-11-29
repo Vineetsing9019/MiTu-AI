@@ -67,6 +67,8 @@ public class GeminiClient {
     private final GeminiProperties props;
     private final ObjectMapper json;
     private final RestClient http;
+    /** For streamed chat answers: Google must start answering within 25 s, or the next model gets a turn. */
+    private final RestClient streamHttp;
     private final String base;
 
     // circuit breaker state
@@ -95,6 +97,7 @@ public class GeminiClient {
         this.json = json;
         // One shared HTTP/2 client: questions reuse an open connection instead of a new TLS handshake each time.
         this.http = RestClient.builder().requestFactory(Http.factory(java.time.Duration.ofSeconds(120))).build();
+        this.streamHttp = RestClient.builder().requestFactory(Http.factory(java.time.Duration.ofSeconds(25))).build();
     }
 
     public boolean isConfigured() {
@@ -370,14 +373,17 @@ public class GeminiClient {
         long now = clock.getAsLong();
         List<String> ready = all.stream().filter(m -> coolingUntil.getOrDefault(m, 0L) <= now).toList();
         if (ready.size() < all.size()) Trace.mark("skipped cooling models " + all.stream().filter(m -> !ready.contains(m)).toList());
-        return ready.isEmpty() ? all : ready;
+        // Every model just said "limit reached": answer at once instead of waiting on Google (it held one
+        // request for 100 s). The limit is per minute, so a minute later they are tried again.
+        if (ready.isEmpty() && !all.isEmpty()) throw new AiException("MiTu's free AI limit is reached for a moment. Please ask again in about a minute.", 429);
+        return ready;
     }
 
     /** One streamed answer: reads Gemini's "data: {...}" lines and passes each new text piece on. */
     private Answer stream(String model, ObjectNode body, Consumer<String> onToken) {
         return call(() -> {
             String payload = json.writeValueAsString(body);
-            return http.post()
+            return streamHttp.post()
                     .uri(URI.create(base + model + ":streamGenerateContent?alt=sse"))
                     .header("x-goog-api-key", props.apiKey())
                     .contentType(MediaType.APPLICATION_JSON)

@@ -426,6 +426,9 @@ public class ChatService {
 
     private Reply offline(String q, List<Hit> hits, List<Source> sources, String why, String owner) {
         StringBuilder sb = new StringBuilder();
+        // The AI failed (limit reached, busy…) and there are no documents to quote: say why, nothing else.
+        // (It used to add "Add a Gemini API key", which was wrong when the key works and is only rate-limited.)
+        if (why != null && documents.store().isEmpty(owner)) return new Reply(why, sources, "offline");
         if (why != null) sb.append("(").append(why).append(" Showing the best matches from your documents instead.)\n\n");
         if (documents.store().isEmpty(owner)) {
             sb.append("Hi, I'm MiTu! Attach a PDF with 📎 and ask me anything about it. ")

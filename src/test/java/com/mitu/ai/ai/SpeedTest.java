@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The speed fixes: little thinking, no second wait on a model that just failed, and the web only when needed. */
 class SpeedTest {
@@ -105,6 +106,20 @@ class SpeedTest {
         assertThat(calls).hasSize(1);
         assertThat(calls.get(0)).contains("good-model"); // no time lost on the model that is cooling down
         assertThat(ai.usable("limited-model,good-model")).containsExactly("good-model");
+    }
+
+    @Test
+    void whenEveryModelIsAtItsLimitTheAnswerComesAtOnce() {
+        GeminiClient ai = client("limited-model");
+        List<GeminiClient.Turn> hi = List.of(new GeminiClient.Turn("user", "hi"));
+        assertThatThrownBy(() -> ai.generate("system", hi)).isInstanceOf(AiException.class); // Google: 429
+        calls.clear();
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> ai.generate("system", hi))
+                .isInstanceOf(AiException.class)
+                .hasMessageContaining("free AI limit");
+        assertThat(calls).isEmpty(); // Google wasn't asked again (it once held such a request for 100 s)
+        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(200);
     }
 
     @Test

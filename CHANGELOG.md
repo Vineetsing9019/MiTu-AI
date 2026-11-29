@@ -19,7 +19,15 @@ last. The causes, and the fixes:
   new connection and TLS handshake for almost every request. Wikipedia and News wait at most 4 s (was 8 s).
 - **Where the time went.** Each answer sends a `timing` event (first word, total, each step) and logs one
   line, so a slow answer shows its cause. In the page it is kept in `window.mituTiming`.
+- **No long hangs at the free limit.** When every model has just said "limit reached" (429), MiTu answers at
+  once ("ask again in about a minute") instead of waiting; Google once held such a request for 100 seconds.
+  Google must also start a streamed answer within 25 s (was 120 s), or the next model gets a turn.
+- The message when the AI fails no longer says "Add a Gemini API key" when the key works and is only
+  rate-limited.
 - Offline answers appear in about a third of a second instead of a full second.
+
+Measured on the live site (same questions, first word): "hi" 23 s → 1.6 s; "What is Java?" 32 s → 1.7 s;
+"Write a Java program…" 5 s → 1.2 s.
 
 ## 29 Nov 2026: version 3, a professional chat
 
