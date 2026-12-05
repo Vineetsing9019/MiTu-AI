@@ -194,16 +194,29 @@ public class DocumentService {
         return pages;
     }
 
+    /** The text layer of a PDF, page by page, with PDFBox only (never the AI). The start-up warm-up uses it too. */
+    public static List<String> pdfText(byte[] bytes) throws IOException {
+        try (PDDocument pdf = Loader.loadPDF(bytes)) {
+            return textOf(pdf);
+        }
+    }
+
+    private static List<String> textOf(PDDocument pdf) throws IOException {
+        List<String> pages = new ArrayList<>();
+        PDFTextStripper stripper = new PDFTextStripper();
+        for (int p = 1; p <= pdf.getNumberOfPages(); p++) {
+            stripper.setStartPage(p);
+            stripper.setEndPage(p);
+            pages.add(stripper.getText(pdf));
+        }
+        return pages;
+    }
+
     /** A PDF's text page by page. A scanned PDF (no text layer) is read by the AI from page images. */
     private List<String> pdfPages(byte[] bytes, boolean[] ocr) throws IOException {
-        List<String> pages = new ArrayList<>();
+        List<String> pages;
         try (PDDocument pdf = Loader.loadPDF(bytes)) {
-            PDFTextStripper stripper = new PDFTextStripper();
-            for (int p = 1; p <= pdf.getNumberOfPages(); p++) {
-                stripper.setStartPage(p);
-                stripper.setEndPage(p);
-                pages.add(stripper.getText(pdf));
-            }
+            pages = textOf(pdf);
             if (pages.stream().allMatch(String::isBlank)) {
                 if (!ai.isConfigured()) {
                     throw new IllegalArgumentException("This PDF has no readable text (it may be a scanned photo). "

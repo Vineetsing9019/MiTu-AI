@@ -158,10 +158,15 @@ public class ChatService {
     public Reply ask(String owner, String sessionId, String question, Consumer<String> onToken, boolean docsOnly) {
         Timer.Sample timer = Timer.start();
         Reply reply = answer(owner, sessionId, question, onToken, docsOnly);
-        timer.stop(Metrics.timer("mitu.chat.time"));
-        Metrics.counter("mitu.chat.questions", "mode", reply.mode()).increment();
+        if (!WARM_UP.equals(owner)) {
+            timer.stop(Metrics.timer("mitu.chat.time"));
+            Metrics.counter("mitu.chat.questions", "mode", reply.mode()).increment();
+        }
         return reply;
     }
+
+    /** The workspace of MiTu's own start-up warm-up (see {@code Warmup}): its "hi" is not counted anywhere. */
+    public static final String WARM_UP = "mitu-warm-up";
 
     private Reply answer(String owner, String sessionId, String question, Consumer<String> onToken, boolean docsOnly) {
         String q = question.trim();

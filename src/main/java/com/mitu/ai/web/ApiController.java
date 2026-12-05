@@ -155,7 +155,7 @@ public class ApiController {
                 // Where the time went (shown in the log, and sent to the page for anyone who wants to look).
                 Map<String, Object> timing = Map.of("firstWordMs", trace.firstTokenMs(), "totalMs", trace.elapsedMs(), "steps", trace.steps());
                 log.info("Answered in {} ms (first word {} ms, mode {}): {}", trace.elapsedMs(), trace.firstTokenMs(), reply.mode(), trace.steps());
-                usage.answered(reply.mode(), trace.firstTokenMs(), trace.elapsedMs());
+                if (!ChatService.WARM_UP.equals(owner)) usage.answered(reply.mode(), trace.firstTokenMs(), trace.elapsedMs());
                 emitter.send(SseEmitter.event().name("timing").data(timing));
                 emitter.send(SseEmitter.event().name("done").data(reply));
                 emitter.complete();

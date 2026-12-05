@@ -62,6 +62,7 @@ Every number here was measured, and the place it came from is given.
 | **Ask while it reads** | An upload no longer waits for the summary and embeddings (see above). | Live, 5 Dec: a 2-page PDF could be asked about after 1.1 s (from India, upload included); its summary and vectors followed at 4.3 s |
 | **The app opens from the device** | A service worker keeps the page, styles and scripts (stale-while-revalidate), and HTML, CSS, JS and JSON are sent gzip-compressed. | Repeat visits open with no network wait, even offline |
 | **The server starts faster** | The jar is unpacked, and a **Class Data Sharing** archive made during the Docker build lets Java map Spring's classes instead of loading and checking each one again. | Render's free server, ready to answer: **62.2 s → about 40 s** (38.1 s and 42.7 s on the first two starts with the archive; the shared CPU varies). CI starts the image in 512 MB and fails if the archive isn't used; `/api/stats` reports `"cds": "on"` |
+| **The first visitor after a restart doesn't wait for a cold server** | Once the server is up, it reads a small PDF and sends itself a "hi" in the background ([`Warmup`](src/main/java/com/mitu/ai/web/Warmup.java)): classes load and code warms before anyone asks. Its "hi" is small talk (no AI call), in a workspace that isn't counted, and nothing is kept. | Fresh server on a laptop: first chat request 509 ms → 43 ms, first PDF upload 1,547 ms → 180 ms. On Render's free CPU the cold cost was about +1 s on the first question and 5–6 s on the first upload (0.7 s for the next) |
 | **Waiting costs nothing** | Java 21 virtual threads: a request waiting for Gemini doesn't hold an operating-system thread. | Load test below |
 
 ### Load test
@@ -213,11 +214,11 @@ Errors are RFC 7807 problem details (`application/problem+json`): `{type, title,
 ## Tests
 
 ```bash
-./mvnw verify                 # 81 Java tests + the JaCoCo coverage report
+./mvnw verify                 # 83 Java tests + the JaCoCo coverage report
 ./mvnw -DskipTests package && sh tests/ui/run.sh    # 125 browser checks in Chrome (Node 20+)
 ```
 
-**81 Java tests (JUnit 5, AssertJ, MockMvc)**, including:
+**83 Java tests (JUnit 5, AssertJ, MockMvc)**, including:
 - **Search:** BM25 ranking, hybrid search finding an exact code that meaning search misses, MMR choosing variety over near-copies, chunking, cosine similarity, citation parsing.
 - **The AI client against a fake Gemini server** (JDK `HttpServer` answering in Google's formats): streamed answers piece by piece, a busy model falling through to the next, 250 passages embedded in 3 batch calls, the query cache, a 502 retried, and a dead service tripping the circuit breaker so the next call fails in under 50 ms.
 - **Background reading:** searchable at once with the summary and vectors arriving later, a document deleted or replaced while it is being read, no AI key, a restart halfway.
@@ -242,7 +243,8 @@ src/main/java/com/mitu/ai
 ├── store/     Blobs, DiskBlobs, PostgresBlobs (plain JDBC), StorageConfig
 ├── stats/     UsageLog (counts per day), Startup (ready time, CDS)
 └── web/       ApiController (REST + SSE), ShareSyncController (share links, device sync),
-               ErrorHandler (RFC 7807), RateLimitFilter, RequestIdFilter, SecurityHeadersFilter
+               ErrorHandler (RFC 7807), RateLimitFilter, RequestIdFilter, SecurityHeadersFilter,
+               Warmup (warms the server right after it starts)
 src/main/resources/static   index.html · styles.css · app.js · extras.js · md.js (Markdown) ·
                             viewer.html (pdf.js, highlights) · stats.html · share.html · sw.js
 tests/ui                    browser tests (run.sh starts the servers)

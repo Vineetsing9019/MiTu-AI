@@ -14,8 +14,15 @@ and a 390 px phone), passed 50 of 54 checks. It found three real bugs, fixed her
   only (read from the start for a summary or notes), and the AI is told which file is newest.
 
 The remaining failure was the test's own: not all of its taps on the quiz answers landed. Run again, all five
-answers registered and the score showed.
-Tests: 81 Java tests and 125 browser checks (new ones for each bug).
+answers registered and the score showed. After the fixes went live, the same test passed 60 of 60.
+
+**No cold server for the first visitor.** The same test showed the first question after a restart about
+1 s slower than the rest, and the first upload 5-6 s against 0.7 s for the next: code running for the first
+time on Render's small CPU. Once the server is up, MiTu now reads a small PDF and sends itself a "hi" in the
+background (`Warmup`; small talk, so no AI call, in a workspace that isn't counted, nothing kept). On a fresh
+local server: first chat request 509 ms → 43 ms, first PDF upload 1,547 ms → 180 ms.
+
+Tests: 83 Java tests and 125 browser checks (new ones for each bug, and a real-server test of the warm-up).
 
 ## 5 Dec 2026: faster, smarter, kept, measured
 
