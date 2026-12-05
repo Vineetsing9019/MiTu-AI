@@ -1,5 +1,47 @@
 # Changelog
 
+## 5 Dec 2026: faster, smarter, kept, measured
+
+**Faster**
+- Small talk ("hi", "thanks") is answered by MiTu itself: 0 ms on the server.
+- The same first question in a new chat comes from an answer cache; only the recent turns of a chat are
+  sent to the AI.
+- A service worker keeps the app shell on the device (opens at once, even offline); HTML, CSS, JS and JSON
+  are gzip-compressed. (Compressed only: the files are not minified.)
+- An upload can be asked about straight away: keyword search works at once, and the summary, question ideas
+  and embeddings are made in the background. Live: a 2-page PDF was ready to ask after 1.1 s, its summary
+  at 4.3 s. A restart halfway through finishes the job.
+- Server start on Render's free plan: 62.2 s → 38.1 s. The jar is unpacked and a Class Data Sharing archive
+  is recorded in the Docker image. The first version of the archive was silently ignored on Render (it was
+  recorded with a 75% heap of a big build machine, which turns compressed pointers off); it is now recorded
+  with a fixed heap, checked with `-Xshare:on`, and CI fails if the image starts without it.
+
+**Smarter**
+- Follow-up chips after an answer; an **Only my documents** switch; a plain "not in your documents" instead
+  of a guess.
+- Quick commands: `/summary`, `/notes`, `/simple`, `/compare` (the two newest documents), `/quiz` (5
+  multiple-choice questions with a score), `/help`.
+- A citation opens the PDF at its page with the quoted lines highlighted (pdf.js viewer).
+
+**Nicer chat**
+- Search inside messages, save a chat as Word (a `.doc` file Word opens), `?` for keyboard shortcuts, read
+  aloud with a chosen voice and speed and a pause/stop bar, phone swipes and room for the keyboard.
+
+**Kept and measured**
+- Storage goes through a small `Blobs` store: a folder on disk, or PostgreSQL when `DATABASE_URL` is set
+  (one table, row-level security on, plain JDBC; a free Supabase project works). Documents, share links,
+  synced chats and usage counts survive restarts and deploys. A database that can't be reached is never
+  overwritten with an empty index.
+- New limits: 25 documents per workspace, one file up to about 1,500 pages, 20,000 passages and 150 MB of
+  original files on the server (the oldest go first).
+- `/stats.html`: questions per day, first word vs whole answer, where answers came from and why answers got
+  a 👎, with hover, tap and keyboard tooltips and a table view. Counts only: a 👎 keeps just the reason
+  picked from a list, and the sheet no longer has a text box (nothing typed was ever kept).
+- Tests: 79 Java tests (embedded PostgreSQL among them) and 117 browser checks in real Chrome
+  (`tests/ui/run.sh`), both in CI; a load test (`tests/load/load.mjs`): 11,000–14,000 requests a second
+  on a laptop with 20 at once, no errors.
+- README: a demo GIF recorded on the live site, the architecture, and "How it's fast" with measured numbers.
+
 ## 29 Nov 2026: just the chat assistant
 
 The picture features are gone. They relied on free picture services whose results weren't good enough,
