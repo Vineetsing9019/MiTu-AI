@@ -11,7 +11,7 @@
 - An upload can be asked about straight away: keyword search works at once, and the summary, question ideas
   and embeddings are made in the background. Live: a 2-page PDF was ready to ask after 1.1 s, its summary
   at 4.3 s. A restart halfway through finishes the job.
-- Server start on Render's free plan: 62.2 s → 38.1 s. The jar is unpacked and a Class Data Sharing archive
+- Server start on Render's free plan: 62.2 s → about 40 s (38.1 s and 42.7 s on the first two starts). The jar is unpacked and a Class Data Sharing archive
   is recorded in the Docker image. The first version of the archive was silently ignored on Render (it was
   recorded with a 75% heap of a big build machine, which turns compressed pointers off); it is now recorded
   with a fixed heap, checked with `-Xshare:on`, and CI fails if the image starts without it.

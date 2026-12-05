@@ -61,7 +61,7 @@ Every number here was measured, and the place it came from is given.
 | **Repeated questions come from a cache** | The same first question in a new chat is answered from memory; embeddings of repeated questions are cached too. | Hit rate shown live on `/stats.html` |
 | **Ask while it reads** | An upload no longer waits for the summary and embeddings (see above). | Live, 5 Dec: a 2-page PDF could be asked about after 1.1 s (from India, upload included); its summary and vectors followed at 4.3 s |
 | **The app opens from the device** | A service worker keeps the page, styles and scripts (stale-while-revalidate), and HTML, CSS, JS and JSON are sent gzip-compressed. | Repeat visits open with no network wait, even offline |
-| **The server starts faster** | The jar is unpacked, and a **Class Data Sharing** archive made during the Docker build lets Java map Spring's classes instead of loading and checking each one again. | Render's free server, ready to answer: **62.2 s → 38.1 s**. CI starts the image in 512 MB and fails if the archive isn't used; `/api/stats` reports `"cds": "on"` |
+| **The server starts faster** | The jar is unpacked, and a **Class Data Sharing** archive made during the Docker build lets Java map Spring's classes instead of loading and checking each one again. | Render's free server, ready to answer: **62.2 s → about 40 s** (38.1 s and 42.7 s on the first two starts with the archive; the shared CPU varies). CI starts the image in 512 MB and fails if the archive isn't used; `/api/stats` reports `"cds": "on"` |
 | **Waiting costs nothing** | Java 21 virtual threads: a request waiting for Gemini doesn't hold an operating-system thread. | Load test below |
 
 ### Load test
