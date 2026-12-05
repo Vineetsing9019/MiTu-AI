@@ -25,3 +25,33 @@ jobs:
           path: target/site/jacoco/
       - name: Docker image builds
         run: docker build -t mitu-ai .
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: tests/ui/package-lock.json
+      - name: Build the jar
+        run: chmod +x mvnw && ./mvnw -B -q -DskipTests package
+      - name: Install the browser driver
+        run: npm ci --prefix tests/ui
+      - name: Chat, extras, upload and stats pages in Chrome
+        run: sh tests/ui/run.sh
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: tests/ui/out/
+          if-no-files-found: ignore

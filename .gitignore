@@ -5,3 +5,5 @@ data/
 .idea/
 .vscode/
 *.iml
+tests/ui/node_modules/
+tests/ui/out/

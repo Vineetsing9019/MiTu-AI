@@ -1,0 +1,12 @@
+{
+  "name": "mitu-ui-tests",
+  "private": true,
+  "description": "MiTu's browser tests: real Chrome against the built jar (see run.sh)",
+  "type": "module",
+  "scripts": {
+    "test": "sh run.sh"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}
