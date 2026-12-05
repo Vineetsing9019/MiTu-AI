@@ -79,6 +79,10 @@
                   <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
                   <span>Download as Markdown<small>.md text file</small></span>
                 </button>
+                <button type="button" class="menu-item" role="menuitem" data-export="doc">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M8.5 12l1.5 5 1.5-4 1.5 4 1.5-5"/></svg>
+                  <span>Download for Word<small>.doc file</small></span>
+                </button>
               </div>
             </div>
           </div>
@@ -129,6 +133,15 @@
                   <span>Read answers aloud<small>every new answer</small></span>
                   <input type="checkbox" id="autoRead" class="switch">
                 </label>
+                <button type="button" id="voiceSettings" class="menu-item" role="menuitem">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+                  <span>Read-aloud voice<small>voice and speed</small></span>
+                </button>
+                <label class="menu-item switch-item" role="menuitemcheckbox">
+                  <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h4"/></svg>
+                  <span>Only my documents<small>no web, no general knowledge</small></span>
+                  <input type="checkbox" id="docsOnly" class="switch">
+                </label>
               </div>
             </div>
             <textarea id="question" rows="1" maxlength="2000" placeholder="Ask MiTu anything…" aria-label="Your question"></textarea>
@@ -137,7 +150,9 @@
             </button>
           </form>
           <div class="composer-foot">
+            <button type="button" id="docsOnlyBadge" class="docs-only-badge" hidden title="Tap to turn off">Only my documents ✕</button>
             <span>MiTu can make mistakes. Check important details in the source.</span>
+            <button type="button" id="helpBtn" class="link-btn" title="Shortcuts and commands (?)">Shortcuts</button>
             <span id="count" class="count" aria-live="polite" hidden></span>
           </div>
         </div>
@@ -203,5 +218,6 @@
     <a href="/swagger-ui.html" target="_blank" rel="noopener">API docs</a></footer>
   <script src="md.js"></script>
   <script src="app.js"></script>
+  <script src="extras.js"></script>
 </body>
 </html>

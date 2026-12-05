@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Source · MiTu AI</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="viewer-page">
+  <header class="viewer-head">
+    <a href="/" class="round ghost" aria-label="Back to MiTu" title="Back to MiTu">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </a>
+    <div class="viewer-title"><b id="docName">Document</b><small id="pageInfo">Loading…</small></div>
+    <button type="button" id="prev" class="round ghost" aria-label="Previous page" title="Previous page">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <button type="button" id="next" class="round ghost" aria-label="Next page" title="Next page">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <a id="original" class="small-btn" target="_blank" rel="noopener">Original</a>
+  </header>
+  <p id="hint" class="viewer-hint" hidden>The quoted lines are highlighted.</p>
+  <main class="viewer-body">
+    <div id="pageBox" class="page-box"><canvas id="pdf"></canvas><canvas id="marks"></canvas></div>
+  </main>
+  <script src="vendor/pdf.min.js"></script>
+  <script src="viewer.js"></script>
+</body>
+</html>

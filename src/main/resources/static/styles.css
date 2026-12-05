@@ -24,6 +24,8 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
+/* A sideways swipe opens or closes the chats, so the browser must not take it as "Back" (the phone's own edge gesture still works). */
+html, body { overscroll-behavior-x: none; }
 button, textarea, input { font: inherit; color: inherit; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; max-width: 980px; width: 100%; margin: 0 auto; }
@@ -260,7 +262,7 @@ footer .link { font-size: inherit; margin: 0; padding: 0; }
   .chat-bar .tool:not(.icon-only) { width: 36px; padding: 0; justify-content: center; position: relative; }
   .chat-bar .tool .count-badge { position: absolute; top: -6px; right: -6px; }
   .starters { grid-template-columns: 1fr 1fr; }
-  .composer-foot span:first-child { display: none; }
+  .composer-foot > span:first-of-type { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .live .caret, #plusBtn.listening { animation: none; } .starter { transition: none; } }
 
@@ -375,3 +377,76 @@ footer .link { font-size: inherit; margin: 0; padding: 0; }
 @media (prefers-reduced-motion: reduce) { .msg, .attach-chip.working .bar span { animation: none; } .acts, .edit-msg, .row-tools { transition: none; } }
 .tab { display: inline-flex; align-items: center; gap: 7px; }
 .theme { display: grid; place-items: center; }
+
+/* ---- 5 Dec 2026: commands, quiz, sheets, read-aloud bar, search snippets, viewer ---- */
+.small-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer; text-decoration: none; }
+.small-btn:hover { border-color: var(--accent); color: var(--accent); }
+.primary-btn { padding: 8px 18px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+.primary-btn:hover { filter: brightness(1.08); }
+.link-btn { border: 0; background: none; color: var(--muted); font-size: 11px; cursor: pointer; padding: 0; text-decoration: underline; }
+.link-btn:hover { color: var(--accent); }
+.docs-only-badge { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 2px 9px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+
+.ask { position: relative; }
+.cmd-list { bottom: calc(100% + 6px); left: 44px; right: 44px; max-width: 420px; }
+.cmd-list .menu-item { display: flex; align-items: baseline; gap: 10px; }
+.cmd-list .menu-item b { min-width: 76px; color: var(--accent); }
+.cmd-list .menu-item small { display: inline; font-size: 12px; }
+.cmd-list .picked { background: var(--accent-soft); }
+
+.quiz { display: grid; gap: 10px; }
+.quiz-title { margin: 0; }
+.quiz-q { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0; display: grid; gap: 6px; }
+.quiz-q legend { font-weight: 600; padding: 0 4px; }
+.quiz-opt { text-align: left; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; font-size: 14px; }
+.quiz-opt:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.quiz-opt:disabled { cursor: default; }
+.quiz-opt.right { border-color: var(--ok); background: #e3f6ec; color: #135c3a; font-weight: 600; }
+.quiz-opt.wrong { border-color: #c0392b; background: #fdecea; color: #8e2a1f; text-decoration: line-through; }
+:root[data-theme="dark"] .quiz-opt.right { background: #173a2a; color: #9be3bf; }
+:root[data-theme="dark"] .quiz-opt.wrong { background: #3a1c19; color: #f2a59c; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .quiz-opt.right { background: #173a2a; color: #9be3bf; }
+  :root:not([data-theme="light"]) .quiz-opt.wrong { background: #3a1c19; color: #f2a59c; }
+}
+.quiz-why { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.quiz-score { margin: 4px 0 0; font-weight: 700; color: var(--accent); }
+
+.sheet-wrap { position: fixed; inset: 0; z-index: 45; background: rgba(10, 8, 20, .5); display: grid; place-items: center; padding: 16px; }
+.sheet { width: min(440px, 100%); max-height: 86vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, .25); animation: pop .16s ease-out; display: grid; gap: 12px; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sheet-head h2 { margin: 0; font-size: 17px; }
+.round.ghost { border-color: transparent; background: transparent; }
+.sheet .field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.sheet select, .sheet textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font-size: 14px; }
+.sheet input[type=range] { width: 100%; accent-color: var(--accent); }
+.sheet-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.reason-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.reason-chips .qchip.chosen { background: var(--accent); color: #fff; }
+.keys { width: 100%; border-collapse: collapse; font-size: 14px; }
+.keys td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.keys td:first-child { width: 42%; }
+kbd { font: 12px ui-monospace, Consolas, monospace; padding: 2px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--bg); }
+.sheet .h { margin: 6px 0 0; font-weight: 600; }
+
+.speech-bar { position: fixed; left: 50%; bottom: calc(96px + var(--kb, 0px)); transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font-size: 13px; }
+.speech-bar span { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+.speech-bar .i { width: 16px; height: 16px; }
+
+.chat-row .hit { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-row .hit mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 2px; }
+
+/* Room for the phone keyboard (set from visualViewport in extras.js). */
+@media (max-width: 899px) { .composer-foot { padding-bottom: calc(4px + env(safe-area-inset-bottom)); } }
+
+/* The source viewer */
+.viewer-page { background: var(--bg); }
+.viewer-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--card); border-bottom: 1px solid var(--line); }
+.viewer-title { flex: 1; min-width: 0; display: grid; }
+.viewer-title b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewer-title small { color: var(--muted); font-size: 12px; }
+.viewer-head .round:disabled { opacity: .35; cursor: default; }
+.viewer-hint { margin: 10px auto 0; padding: 4px 12px; border-radius: 999px; background: #fff4cc; color: #7a5a00; font-size: 12px; width: max-content; max-width: calc(100% - 32px); }
+.viewer-body { padding: 12px 8px 40px; display: grid; justify-items: center; }
+.page-box { position: relative; background: #fff; box-shadow: 0 4px 18px rgba(0, 0, 0, .12); border-radius: 4px; max-width: 100%; }
+.page-box canvas { position: absolute; inset: 0; }

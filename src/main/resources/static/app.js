@@ -297,11 +297,23 @@ function groupOf(c) {
   if (c.updated >= start.getTime() - 6 * day) return 'Last 7 days';
   return 'Older';
 }
+/** The words around a search match, with the match in bold. */
+function snippetOf(text, q) {
+  if (!text || !q) return '';
+  const flat = text.replace(/\s+/g, ' ');
+  const i = flat.toLowerCase().indexOf(q);
+  if (i < 0) return '';
+  const from = Math.max(0, i - 30);
+  const end = i + q.length + 40;
+  return `<small class="hit">${from ? '…' : ''}${esc(flat.slice(from, i))}<mark>${esc(flat.slice(i, i + q.length))}</mark>${esc(flat.slice(i + q.length, end))}${end < flat.length ? '…' : ''}</small>`;
+}
 function renderHistory() {
   const ul = $('#historyList');
   const all = loadChats().filter(hasQuestion);
   const q = ($('#historySearch')?.value || '').trim().toLowerCase();
-  const chats = all.filter((c) => !q || c.title.toLowerCase().includes(q));
+  // Search titles and every message (5 Dec 2026); a match inside a message shows a snippet under the title.
+  const hitIn = (c) => (q ? c.msgs.map((m) => msgText(m)).find((t) => t.replace(/\s+/g, ' ').toLowerCase().includes(q)) : null);
+  const chats = all.filter((c) => !q || c.title.toLowerCase().includes(q) || hitIn(c));
   const badge = $('#historyCount');
   badge.textContent = all.length;
   badge.hidden = !all.length;
@@ -321,7 +333,7 @@ function renderHistory() {
     const n = c.msgs.filter((m) => m.who === 'user').length;
     return `${head}<li class="chat-row ${c.id === sessionId ? 'current' : ''}" data-id="${esc(c.id)}">
       <button type="button" class="open-chat">
-        <b>${esc(c.title)}</b><small>${esc(when(c.updated))} · ${n} question${n === 1 ? '' : 's'}</small>
+        <b>${esc(c.title)}</b><small>${esc(when(c.updated))} · ${n} question${n === 1 ? '' : 's'}</small>${snippetOf(hitIn(c), q)}
       </button>
       <span class="row-tools">
         <button type="button" class="row-tool" data-do="pin" aria-label="${c.pinned ? 'Unpin' : 'Pin'} chat: ${esc(c.title)}" title="${c.pinned ? 'Unpin' : 'Pin to the top'}">${ICON.pin}</button>
@@ -454,7 +466,7 @@ async function streamAsk(question, bubble, signal) {
     res = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ question, sessionId }),
+      body: JSON.stringify({ question, sessionId, docsOnly: !!settings.docsOnly }),
       signal,
     });
   } catch (e) {
@@ -585,13 +597,17 @@ function linkCitations(html, sources) {
     const href = s.docId ? sourceHref(s) : '';
     const tip = esc(`${s.document} · p.${s.page}\n\n${s.snippet || ''}`);
     return href
-      ? `<a class="cite" href="${href}" target="_blank" rel="noopener" title="${tip}">${n}</a>`
+      ? `<a class="cite" href="${esc(href)}" target="_blank" rel="noopener" title="${tip}">${n}</a>`
       : `<span class="cite" title="${tip}">${n}</span>`;
   });
 }
+/* A PDF citation opens MiTu's viewer at that page with the quoted lines highlighted (5 Dec 2026);
+   other files open as they are. */
 function sourceHref(s) {
-  const page = /\.pdf$/i.test(s.document) ? '#page=' + s.page : '';
-  return `/api/documents/${encodeURIComponent(s.docId)}/file?u=${encodeURIComponent(userId)}${page}`;
+  if (/\.pdf$/i.test(s.document)) {
+    return `/viewer.html?doc=${encodeURIComponent(s.docId)}&page=${s.page}&name=${encodeURIComponent(s.document)}&q=${encodeURIComponent((s.snippet || '').slice(0, 200))}`;
+  }
+  return `/api/documents/${encodeURIComponent(s.docId)}/file?u=${encodeURIComponent(userId)}`;
 }
 
 // Answers in a conversation offer three ways to go on (only the newest answer shows them).
@@ -619,8 +635,7 @@ async function ask(question, retry = false) {
         .map((s) => {
           const label = `[${s.n}] ${esc(s.document)} · p.${s.page}`;
           if (!s.docId) return `<span class="source" title="${esc(s.snippet)}">${label}</span>`;
-          const page = /\.pdf$/i.test(s.document) ? '#page=' + s.page : '';
-          const href = `/api/documents/${encodeURIComponent(s.docId)}/file?u=${encodeURIComponent(userId)}${page}`;
+          const href = esc(sourceHref(s));
           return `<a class="source" href="${href}" target="_blank" rel="noopener" title="${esc(s.snippet)}\n\nTap to open the file at this page">${label} ↗</a>`;
         })
         .join('') + '</div>';
@@ -724,6 +739,8 @@ $('#messages').addEventListener('click', async (e) => {
     setTimeout(() => { b.innerHTML = ICON.copy; }, 1500);
     return;
   }
+  // 👎 asks what was wrong first (extras.js).
+  if (b.dataset.act === 'down') { askReason(b, b.parentElement.dataset.mode); return; }
   fetch('/api/feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -738,13 +755,14 @@ $('#messages').addEventListener('click', async (e) => {
 function speakAnswer(bubble, btn) {
   const synth = window.speechSynthesis;
   const idle = () => { if (btn) { btn.innerHTML = ICON.speaker; btn.classList.remove('chosen'); } };
-  if (synth.speaking) { synth.cancel(); idle(); return; }
+  if (synth.speaking) { synth.cancel(); speechBar.hidden = true; idle(); return; }
   const clone = bubble.cloneNode(true);
   clone.querySelectorAll('.acts, .sources, .mode, .gen, .copy-code, .follow-ups').forEach((x) => x.remove());
   const u = new SpeechSynthesisUtterance(clone.innerText.trim());
   u.lang = 'en-IN';
   u.onend = u.onerror = idle;
   if (btn) { btn.innerHTML = ICON.stop; btn.classList.add('chosen'); }
+  voiceUp(u); // the chosen voice and speed, and the pause / stop bar
   synth.speak(u);
 }
 
@@ -865,6 +883,7 @@ exportMenu.addEventListener('click', (e) => {
   if (item.dataset.export === 'md') exportMarkdown();
   else if (item.dataset.export === 'pdf') exportPdf();
   else if (item.dataset.export === 'share') shareChat();
+  else if (item.dataset.export === 'doc') exportWord();
 });
 
 $('#ask').addEventListener('submit', (e) => {
@@ -876,6 +895,8 @@ $('#ask').addEventListener('submit', (e) => {
   store.remove('mitu-draft');
   autoGrow();
   updateSend();
+  // "/summary", "/quiz"…: quick commands (extras.js).
+  if (q.startsWith('/') && COMMANDS.some((c) => c.cmd === q.split(/\s/)[0].toLowerCase())) { addMsg('user', esc(q)); runCommand(q); return; }
   ask(q);
 });
 $('#question').addEventListener('keydown', (e) => {
