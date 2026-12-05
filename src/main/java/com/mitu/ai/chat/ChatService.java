@@ -209,12 +209,20 @@ public class ChatService {
         if (!searchQ.equals(q)) Trace.mark("follow-up: searched with the question before it");
         float[] qv = queryVector(searchQ, owner);
         List<String> compared = comparedDocuments(q, owner);
+        String newest = compared.size() >= 2 ? null : newestDocumentAsked(q, owner);
         List<Hit> hits;
         if (compared.size() >= 2) {
             // "Compare A and B": the best passages of each document, so neither crowds out the other.
             hits = new ArrayList<>();
             for (String docId : compared) hits.addAll(documents.store().searchIn(searchQ, qv, COMPARE_PER_DOC, docId));
             Trace.mark("comparing " + compared.size() + " documents (" + hits.size() + " passages)");
+        } else if (newest != null) {
+            // "Summarise my latest document": that document only, so an older one can't take its place.
+            // A summary or notes read it from the start; any other question gets its best passages.
+            hits = WHOLE_DOC_Q.matcher(q).find()
+                    ? documents.store().latestDocumentChunks(WHOLE_DOC_CHUNKS, owner)
+                    : documents.store().searchIn(searchQ, qv, TOP_K, newest);
+            Trace.mark("the newest document only (" + hits.size() + " passages)");
         } else {
             // Hybrid search (meaning + keywords) with a relevance floor, in this visitor's documents only.
             hits = documents.store().search(searchQ, qv, TOP_K, owner, qv == null ? 0 : MIN_SIMILARITY);
@@ -236,10 +244,8 @@ public class ChatService {
 
         if (!ai.isConfigured()) return offline(q, hits, sources, null, owner);
 
-        // Tell the AI which files exist, so "my resume" or "he" makes sense to it.
-        String files = documents.list(owner).stream().map(d -> d.name()).collect(Collectors.joining(", "));
-        String prompt = promptWithContext(q, hits);
-        if (!files.isEmpty()) prompt = "(Files the user has uploaded: " + files + ")\n\n" + prompt;
+        // Tell the AI which files exist, so "my resume" or "he" makes sense to it, and which one is newest.
+        String prompt = filesLine(documents.list(owner)) + promptWithContext(q, hits);
         String system = systemPrompt(ZonedDateTime.now(ZONE))
                 + (docsOnly ? DOCS_ONLY : "")
                 + (compared.size() >= 2 ? COMPARE : "");
@@ -405,6 +411,29 @@ public class ChatService {
         }
         if (named.size() >= 2) return named.subList(0, Math.min(4, named.size()));
         return List.of(docs.get(docs.size() - 1).id(), docs.get(docs.size() - 2).id());
+    }
+
+    /** "My latest document", "the newest file", "the PDF I just uploaded": the visitor means their newest upload. */
+    private static final Pattern NEWEST_DOC_Q = Pattern.compile(
+            "(?i)\\b(latest|newest|last|most recent|recent|new|just (uploaded|attached|added))\\b[^.?!]{0,24}?\\b(document|doc|file|pdf|upload|attachment)s?\\b"
+                    + "|\\b(document|doc|file|pdf)s? i just (uploaded|attached|added)\\b");
+    /** Asking for the whole document (a summary, notes, the key points), not one fact in it. */
+    static final Pattern WHOLE_DOC_Q = Pattern.compile(
+            "(?i)\\b(summar\\w*|sum (it|this) up|overview|notes|key points|main points|highlights|tl;?dr|what is (it|this) about)\\b");
+
+    /** The newest document's id when the question is about "my latest document"; else null. */
+    String newestDocumentAsked(String q, String owner) {
+        if (!NEWEST_DOC_Q.matcher(q).find()) return null;
+        List<com.mitu.ai.rag.DocumentInfo> docs = documents.list(owner);
+        return docs.isEmpty() ? null : docs.get(docs.size() - 1).id();
+    }
+
+    /** The line before the question that names the visitor's files (oldest first) and says which is newest. */
+    static String filesLine(List<com.mitu.ai.rag.DocumentInfo> docs) {
+        if (docs.isEmpty()) return "";
+        String names = docs.stream().map(com.mitu.ai.rag.DocumentInfo::name).collect(Collectors.joining(", "));
+        String newest = docs.size() > 1 ? "; the newest is " + docs.get(docs.size() - 1).name() : "";
+        return "(Files the user has uploaded, oldest first: " + names + newest + ")\n\n";
     }
 
     /**

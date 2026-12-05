@@ -24,6 +24,7 @@ page.on('request', (req) => {
   const next = queue.shift() || { body: sse('Default answer.') };
   if (next.hold) return; // never answered: for Stop and for the progress steps
   if (next.status) return req.respond({ status: next.status, headers: next.headers || {}, contentType: 'application/json', body: '{"message":"Too many requests."}' });
+  if (next.delay) { setTimeout(() => req.respond({ status: 200, contentType: 'text/event-stream', body: next.body }).catch(() => {}), next.delay); return; }
   return req.respond({ status: 200, contentType: 'text/event-stream', body: next.body });
 });
 const q = (sel) => page.$(sel);
@@ -225,6 +226,36 @@ await phone.keyboard.press('Escape');
 check('12 Phone: Esc closes the drawer', await phone.evaluate(() => !document.querySelector('#history').classList.contains('open')));
 await phone.screenshot({ path: out('v3-phone.png') });
 await other.close();
+
+// 36 Each answer belongs to its chat. Found live on 5 Dec: after "New chat" during an answer, the new chat
+// showed Stop (Enter did nothing), and the answer, when it came, was saved into the new chat.
+queue.push({ body: sse('Answer for chat A.'), delay: 2000 });
+await askNow('Question in chat A');
+await sleep(300);
+const chatA = await val(() => localStorage.getItem('mitu-session'));
+await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control');
+check('36 New chat while an answer is coming: this one says Send, not Stop', (await val(() => document.querySelector('#send').getAttribute('aria-label'))) === 'Send');
+queue.push({ body: sse('Answer for chat B.') });
+await askNow('Question in chat B');
+await waitAnswer(1);
+check('36b A question in the new chat is answered straight away', /Answer for chat B/.test(await val(() => document.querySelector('#messages').textContent)));
+await sleep(2300); // chat A's answer arrives while chat B is open
+const savedAB = await val(() => JSON.parse(localStorage.getItem('mitu-chats')).map((c) => c.msgs.map((m) => (m.md || m.html).replace(/<[^>]+>/g, '')).join(' / ')));
+check('36c Each answer is saved in its own chat',
+  savedAB.some((s) => /Question in chat A \/ Answer for chat A/.test(s)) && savedAB.some((s) => /Question in chat B \/ Answer for chat B/.test(s))
+  && !savedAB.some((s) => /chat B.*Answer for chat A|chat A.*Answer for chat B/.test(s)), JSON.stringify(savedAB.filter((s) => /chat [AB]/.test(s))));
+check('36d ...and chat B on screen shows only its own', !/Answer for chat A/.test(await val(() => document.querySelector('#messages').textContent)));
+const chatB = await val(() => localStorage.getItem('mitu-session'));
+queue.push({ body: sse('Second answer for chat B.'), delay: 2500 });
+await askNow('Second question in chat B');
+await sleep(300);
+await val((id) => document.querySelector(`.chat-row[data-id="${id}"] .open-chat`).click(), chatA);
+await sleep(200);
+check('36e Opening chat A meanwhile: Send there', (await val(() => document.querySelector('#send').getAttribute('aria-label'))) === 'Send');
+await val((id) => document.querySelector(`.chat-row[data-id="${id}"] .open-chat`).click(), chatB);
+check('36f Back in chat B: its answer is still coming there (Stop)', await val(() => !!document.querySelector('#messages .typing') && document.querySelector('#send').getAttribute('aria-label') === 'Stop'));
+await page.waitForFunction(() => /Second answer for chat B/.test(document.querySelector('#messages').textContent), { timeout: 8000 });
+check('36g ...and it shows up when ready, then Send again', (await val(() => document.querySelector('#send').getAttribute('aria-label'))) === 'Send');
 
 // Screenshots: a chat with an answer (light and dark), the first screen.
 queue.push({ body: sse('**MiTu** can read your files.\n\n1. Upload a PDF\n2. Ask a question [1]\n\n```js\nconst x = 1; // hi\n```', { mode: 'ai', sources: [{ n: 1, document: 'notes.txt', page: 1, docId: 'd1', snippet: 's' }] }) });

@@ -213,11 +213,11 @@ Errors are RFC 7807 problem details (`application/problem+json`): `{type, title,
 ## Tests
 
 ```bash
-./mvnw verify                 # 79 Java tests + the JaCoCo coverage report
-./mvnw -DskipTests package && sh tests/ui/run.sh    # 117 browser checks in Chrome (Node 20+)
+./mvnw verify                 # 81 Java tests + the JaCoCo coverage report
+./mvnw -DskipTests package && sh tests/ui/run.sh    # 125 browser checks in Chrome (Node 20+)
 ```
 
-**79 Java tests (JUnit 5, AssertJ, MockMvc)**, including:
+**81 Java tests (JUnit 5, AssertJ, MockMvc)**, including:
 - **Search:** BM25 ranking, hybrid search finding an exact code that meaning search misses, MMR choosing variety over near-copies, chunking, cosine similarity, citation parsing.
 - **The AI client against a fake Gemini server** (JDK `HttpServer` answering in Google's formats): streamed answers piece by piece, a busy model falling through to the next, 250 passages embedded in 3 batch calls, the query cache, a 502 retried, and a dead service tripping the circuit breaker so the next call fails in under 50 ms.
 - **Background reading:** searchable at once with the summary and vectors arriving later, a document deleted or replaced while it is being read, no AI key, a restart halfway.
@@ -225,7 +225,7 @@ Errors are RFC 7807 problem details (`application/problem+json`): `{type, title,
 - **API and privacy:** a real PDF through upload → search → cited answer → restart → delete; one visitor can't list, search, open or delete another's documents; the SSE stream; RFC 7807 errors with request ids; rate-limit headers; usage counts that keep no typed text.
 - **Speed and safety:** the least thinking each model allows, a rate-limited model skipped on the next question, a used-up daily quota skipped for an hour, only questions about today's world waiting for the web, document text fenced as data.
 
-**117 browser checks** ([`tests/ui`](tests/ui), puppeteer-core in real Chrome) against the built jar: the chat (49), the extras (28), the stats page (28, light, dark and phone) and upload-then-ask against a deliberately slow fake Gemini (12). Only the AI's answer stream is mocked; uploads, share, sync and files hit the real server.
+**125 browser checks** ([`tests/ui`](tests/ui), puppeteer-core in real Chrome) against the built jar: the chat (56, among them answers that keep coming in their own chat while you start another), the extras (29), the stats page (28, light, dark and phone) and upload-then-ask against a deliberately slow fake Gemini (12). Only the AI's answer stream is mocked; uploads, share, sync and files hit the real server.
 
 **GitHub Actions** runs on every push: build and tests with the coverage report, the Docker image, a check that the image starts in 512 MB **and uses its CDS archive**, and the browser tests (screenshots kept as an artifact). Failing tests are named in the run's annotations.
 

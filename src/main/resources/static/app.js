@@ -231,14 +231,15 @@ function titleFrom(msgs) {
 }
 
 // `md` is an answer's original Markdown: share links and exports use it, so lists and code keep their shape.
-function saveMsg(who, html, t = Date.now(), md) {
+// `id` is the chat it belongs to: an answer that arrives after you opened another chat still goes to its own.
+function saveMsg(who, html, t = Date.now(), md, id = sessionId) {
   const list = loadChats();
-  let chat = list.find((c) => c.id === sessionId);
+  let chat = list.find((c) => c.id === id);
   if (chat) list.splice(list.indexOf(chat), 1);
-  else chat = { id: sessionId, msgs: [] };
+  else chat = { id, msgs: [] };
   chat.msgs = [...chat.msgs, md ? { who, html, t, md } : { who, html, t }].slice(-MAX_MSGS);
   if (!chat.renamed) chat.title = titleFrom(chat.msgs);
-  if (who === 'user') setTitle(chat.title);
+  if (who === 'user' && id === sessionId) setTitle(chat.title);
   chat.updated = Date.now();
   saveChats([chat, ...list]); // the chat just used moves to the top
   renderHistory();
@@ -264,6 +265,10 @@ function showChat(id) {
   const chat = loadChats().find((c) => c.id === id);
   $('#messages').innerHTML = '';
   if (chat?.msgs.length) for (const m of chat.msgs) addMsg(m.who, m.html, false, m.t || Date.now());
+  // An answer still coming in this chat (you were in another one meanwhile) is back where it was, still writing.
+  const coming = live.get(id);
+  if (coming) $('#messages').append(coming.row);
+  setBusy(!!coming);
   $('#messages').querySelectorAll('.reading[data-doc]').forEach((p) => whenRead(p.dataset.doc)); // still being read when last seen
   $('#suggest').hidden = !!chat && hasQuestion(chat);
   setTitle(chat && hasQuestion(chat) ? chat.title : '');
@@ -278,6 +283,7 @@ function startNewChat() {
   sessionId = newId();
   store.set('mitu-session', sessionId);
   $('#messages').innerHTML = '';
+  setBusy(false); // an answer still coming carries on in its own chat; this one can be used at once
   $('#suggest').hidden = false;
   setTitle('');
   renderHistory();
@@ -417,6 +423,7 @@ $('#historyList').addEventListener('click', async (e) => {
   else if (tool.dataset.do === 'delete') {
     const ok = await confirmBox('Delete this chat?', 'It will be removed from this browser. This can’t be undone.', 'Delete');
     if (!ok) return;
+    live.get(id)?.ctrl.abort(); // an answer still coming stops too, so it can't bring the chat back
     markDeleted(id);
     saveChats(loadChats().filter((c) => c.id !== id));
     fetch(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {}); // the server forgets it too
@@ -461,13 +468,13 @@ function toast(text) {
 /* Streams an answer: the server sends Server-Sent Events while the AI writes ("token" events with new
    text), then one "done" event with the full reply and its sources. EventSource only does GET, so the
    stream is read from fetch() by hand. */
-async function streamAsk(question, bubble, signal) {
+async function streamAsk(question, bubble, signal, chat = sessionId) {
   let res;
   try {
     res = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ question, sessionId, docsOnly: !!settings.docsOnly }),
+      body: JSON.stringify({ question, sessionId: chat, docsOnly: !!settings.docsOnly }),
       signal,
     });
   } catch (e) {
@@ -550,8 +557,11 @@ function reveal(bubble, text) {
   });
 }
 
-/* While an answer is coming, the Send button becomes Stop. Enter does nothing until it finishes. */
-let busy = false, stopper = null;
+/* While an answer is coming, the Send button becomes Stop and Enter waits for it. Each answer belongs to
+   its chat: open another chat or start a new one and it keeps coming in its own chat, while the one you
+   opened can be used straight away. */
+let busy = false; // the open chat has an answer coming
+const live = new Map(); // chat id -> { row, ctrl } for every answer still coming
 function updateSend() { $('#send').disabled = !busy && !$('#question').value.trim(); }
 function setBusy(on) {
   busy = on;
@@ -617,17 +627,18 @@ const FOLLOW_UPS = ['Explain it more simply', 'Give me an example', 'Sum it up i
 let lastFailedOffline = false; // a question that failed because the internet was down is retried when it is back
 
 async function ask(question, retry = false) {
+  const chatId = sessionId; // the answer goes to this chat, even if another one is open when it arrives
   if (!retry) addMsg('user', esc(question));
   $('#suggest').hidden = true;
   const typing = addMsg('bot', '<span class="typing"><span></span><span></span><span></span></span><span class="step"></span>', false);
   const stopSteps = startSteps(typing, question);
   const ctrl = new AbortController();
-  stopper = ctrl;
+  live.set(chatId, { row: typing, ctrl });
   lastFailedOffline = false;
   setBusy(true);
   try {
     const bubble = typing.querySelector('.bubble');
-    const data = await streamAsk(question, bubble, ctrl.signal);
+    const data = await streamAsk(question, bubble, ctrl.signal, chatId);
     stopSteps();
     if (!data.streamed && data.answer.length < 4000) await reveal(bubble, data.answer);
     let html = linkCitations(markdown(data.answer), data.sources);
@@ -664,8 +675,8 @@ async function ask(question, retry = false) {
       html += `<div class="follow-ups">${FOLLOW_UPS.map((q) => `<button type="button" class="qchip">${q}</button>`).join('')}</div>`;
     }
     bubble.innerHTML = html;
-    saveMsg('bot', html, Number(typing.dataset.t), data.answer); // same time as the row, so Regenerate can find it
-    if (settings.autoRead && 'speechSynthesis' in window) speakAnswer(bubble, bubble.querySelector('[data-act=listen]'));
+    saveMsg('bot', html, Number(typing.dataset.t), data.answer, chatId); // same time as the row, so Regenerate can find it
+    if (chatId === sessionId && settings.autoRead && 'speechSynthesis' in window) speakAnswer(bubble, bubble.querySelector('[data-act=listen]'));
   } catch (e) {
     stopSteps();
     const stopped = e.name === 'AbortError';
@@ -675,10 +686,12 @@ async function ask(question, retry = false) {
       <button type="button" class="act retry">${ICON.retry} Try again</button>`;
     if (e.retryAfter) countdownRetry(typing, e.retryAfter);
   } finally {
-    stopper = null;
-    setBusy(false);
-    follow(true);
-    $('#question').focus();
+    live.delete(chatId);
+    if (chatId === sessionId) { // still the open chat: back to Send
+      setBusy(false);
+      follow(true);
+      $('#question').focus();
+    }
   }
 }
 
@@ -791,7 +804,7 @@ function editQuestion(row) {
 /* Suggested questions (after an upload, or in the Documents tab): tap one to ask it. */
 document.addEventListener('click', (e) => {
   const q = e.target.closest('.qchip');
-  if (!q) return;
+  if (!q || q.closest('.sheet')) return; // chips in a sheet (the 👎 reasons) are choices, not questions
   document.querySelector('.tab[data-tab="chat"]').click();
   ask(q.textContent);
 });
@@ -889,7 +902,7 @@ exportMenu.addEventListener('click', (e) => {
 
 $('#ask').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (busy) { stopper?.abort(); return; } // only the Stop button gets here while an answer is coming
+  if (busy) { live.get(sessionId)?.ctrl.abort(); return; } // only the Stop button gets here while an answer is coming
   const q = $('#question').value.trim();
   if (!q) return;
   $('#question').value = '';

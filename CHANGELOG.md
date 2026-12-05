@@ -1,5 +1,22 @@
 # Changelog
 
+## 5 Dec 2026 (evening): fixes from a full test of the live site
+
+A test of every feature on mitu-ai.onrender.com in real Chrome, with the real AI and nothing mocked (desktop
+and a 390 px phone), passed 50 of 54 checks. It found three real bugs, fixed here:
+- **A 👎 reason was also sent as a question.** The reason buttons share the question chips' look, so tapping
+  "Too long" asked "Too long" in the chat. Chips in a sheet are now choices only.
+- **An answer could land in the wrong chat.** Starting a new chat while an answer was coming left the new
+  chat on Stop (Enter did nothing), and the answer was then saved into the new chat. Now each answer belongs
+  to the chat it was asked in: it keeps coming there in the background, the chat you open can be used at
+  once, and going back shows it still being written. Deleting a chat stops its answer.
+- **`/summary` and `/notes` could pick an older file.** "My latest document" now means the newest upload
+  only (read from the start for a summary or notes), and the AI is told which file is newest.
+
+The remaining failure was the test's own: not all of its taps on the quiz answers landed. Run again, all five
+answers registered and the score showed.
+Tests: 81 Java tests and 125 browser checks (new ones for each bug).
+
 ## 5 Dec 2026: faster, smarter, kept, measured
 
 **Faster**

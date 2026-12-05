@@ -72,6 +72,7 @@ function pickCommand(cmd) {
 
 // ---------- quiz me ----------
 async function startQuiz() {
+  const chatId = sessionId; // the quiz goes to this chat, even if another one is open when it is ready
   $('#suggest').hidden = true;
   const row = addMsg('bot', '<span class="typing"><span></span><span></span><span></span></span><span class="step">Making a quiz from your document…</span>', false);
   const bubble = row.querySelector('.bubble');
@@ -79,11 +80,11 @@ async function startQuiz() {
     const quiz = await api('/api/quiz', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: 5 }) });
     bubble.innerHTML = quizHtml(quiz);
     row.dataset.quiz = JSON.stringify(quiz);
-    saveMsg('bot', bubble.innerHTML, Number(row.dataset.t), `Quiz on ${quiz.doc}`);
+    saveMsg('bot', bubble.innerHTML, Number(row.dataset.t), `Quiz on ${quiz.doc}`, chatId);
   } catch (e) {
     bubble.innerHTML = `<span>${esc(e.message)}</span>`;
   }
-  follow(true);
+  if (chatId === sessionId) follow(true);
 }
 function quizHtml(quiz) {
   return `<div class="quiz" data-score="0" data-done="0" data-total="${quiz.questions.length}">

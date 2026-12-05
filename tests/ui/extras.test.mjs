@@ -88,11 +88,16 @@ check('9b Esc closes it', await val(() => !document.querySelector('.sheet-wrap')
 // 10-11 feedback reason
 await page.click('.msg.bot:last-of-type .act[data-act=down]');
 check('10 👎 asks what was wrong', await val(() => document.querySelectorAll('.sheet .reason-chips .qchip').length === 5));
+const askedBefore = asked.length;
 await page.click('.sheet [data-r="Not from my document"]');
 check('10b No box to type in: only the choice is kept', await val(() => !document.querySelector('.sheet textarea')));
 await page.click('#reasonSend');
 await sleep(300);
 check('11 The reason is sent with the 👎', feedback.at(-1)?.vote === 'down' && feedback.at(-1)?.reason === 'Not from my document', JSON.stringify(feedback.at(-1)));
+// Found live on 5 Dec: the reason chips share the question chips' look, and tapping one also asked it in the chat.
+check('11b Picking a reason does not ask it as a question', asked.length === askedBefore
+  && !(await val(() => [...document.querySelectorAll('.msg.user .bubble')].some((b) => b.textContent === 'Not from my document'))),
+  `${asked.length - askedBefore} extra question(s)`);
 
 // 12 search inside messages
 await page.click('#historyBtn').catch(() => {});

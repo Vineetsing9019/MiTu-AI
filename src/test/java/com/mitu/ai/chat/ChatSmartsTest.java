@@ -123,6 +123,37 @@ class ChatSmartsTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Attach a document");
     }
 
+    @Test
+    void theLatestDocumentMeansTheNewestUpload() {
+        // Found live on 5 Dec: "/summary" ("Summarise my latest document…") summed up an older file that used the same words.
+        VectorStore store = new VectorStore(null, json);
+        store.add(doc("old", "Staff-Handbook-2026.pdf"), List.of(new Chunk("old", "Staff-Handbook-2026.pdf", 1, "Annual leave is 24 days. Travel claims are paid within 10 working days.", null)));
+        store.add(doc("new", "Leave-Policy-2025.pdf"), List.of(new Chunk("new", "Leave-Policy-2025.pdf", 1, "Annual leave is 20 days. Travel claims are paid within 15 working days.", null)));
+        ChatService chat = chat(store);
+        assertThat(chat.newestDocumentAsked("Summarise my latest document in 5 short bullet points", "u1234567")).isEqualTo("new");
+        assertThat(chat.newestDocumentAsked("Make short study notes from my latest document", "u1234567")).isEqualTo("new");
+        assertThat(chat.newestDocumentAsked("What does the file I just uploaded say about leave?", "u1234567")).isEqualTo("new");
+        assertThat(chat.newestDocumentAsked("How many days of annual leave do I get?", "u1234567")).isNull();
+        assertThat(chat.newestDocumentAsked("What is the last date for claims in the handbook?", "u1234567")).isNull();
+
+        // Both files match the words; only the newest one is used (the summary reads it from the start).
+        ChatService.Reply summary = chat.ask("u1234567", "s1", "Summarise my latest document: annual leave and travel claims", null, false);
+        assertThat(summary.sources()).isNotEmpty().allSatisfy(s -> assertThat(s.docId()).isEqualTo("new"));
+        ChatService.Reply fact = chat.ask("u1234567", "s2", "In my newest file, how fast are travel claims paid?", null, false);
+        assertThat(fact.sources()).isNotEmpty().allSatisfy(s -> assertThat(s.docId()).isEqualTo("new"));
+        // "Compare my two newest documents" still compares both.
+        assertThat(chat.comparedDocuments("Compare my two newest documents.", "u1234567")).containsExactly("new", "old");
+    }
+
+    @Test
+    void theAiIsToldWhichFileIsNewest() {
+        assertThat(ChatService.filesLine(List.of())).isEmpty();
+        assertThat(ChatService.filesLine(List.of(doc("a", "One.pdf"))))
+                .isEqualTo("(Files the user has uploaded, oldest first: One.pdf)\n\n");
+        assertThat(ChatService.filesLine(List.of(doc("a", "One.pdf"), doc("b", "Two.pdf"))))
+                .isEqualTo("(Files the user has uploaded, oldest first: One.pdf, Two.pdf; the newest is Two.pdf)\n\n");
+    }
+
     private static DocumentInfo doc(String id, String name) {
         return new DocumentInfo(id, name, 1, 1, System.nanoTime(), false, "u1234567", null, null, List.of(), false, "pdf");
     }

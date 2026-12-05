@@ -27,7 +27,8 @@ check('1b It says it is still reading for a summary', /reading it for a summary/
 // Ask straight away, while the AI is still reading it.
 await page.type('#question', 'When are travel expenses paid?');
 await page.keyboard.press('Enter');
-await page.waitForFunction(() => document.querySelectorAll('#messages .msg.bot').length >= 2 && !document.querySelector('#messages .typing') && document.querySelector('#messages .msg.bot:last-child .bubble').textContent.length > 10, { timeout: 15000 });
+// Wait for the finished answer (its buttons), not its first words: the source links come with the end.
+await page.waitForFunction(() => document.querySelectorAll('#messages .msg.bot').length >= 2 && !document.querySelector('#messages .typing') && !!document.querySelector('#messages .msg.bot:last-child .acts'), { timeout: 15000 });
 const stillReading = await val(() => !!document.querySelector('#messages .reading'));
 const cites = await val(() => [...document.querySelectorAll('#messages .msg.bot:last-child a')].map((a) => a.textContent + ' ' + a.getAttribute('href')).join(' | '));
 check('2 A question asked during the reading is answered from the document', /handbook\.txt/.test(cites), cites.slice(0, 120));
