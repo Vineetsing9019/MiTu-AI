@@ -264,6 +264,7 @@ function showChat(id) {
   const chat = loadChats().find((c) => c.id === id);
   $('#messages').innerHTML = '';
   if (chat?.msgs.length) for (const m of chat.msgs) addMsg(m.who, m.html, false, m.t || Date.now());
+  $('#messages').querySelectorAll('.reading[data-doc]').forEach((p) => whenRead(p.dataset.doc)); // still being read when last seen
   $('#suggest').hidden = !!chat && hasQuestion(chat);
   setTitle(chat && hasQuestion(chat) ? chat.title : '');
   follow(true);
@@ -1099,7 +1100,7 @@ async function loadDocs() {
       const open = `/api/documents/${encodeURIComponent(d.id)}/file?u=${encodeURIComponent(userId)}`;
       li.innerHTML = `<span>📄</span><a class="doc-name" href="${open}" target="_blank" rel="noopener" title="Open ${esc(d.name)}">${esc(d.name)}</a>
         <span class="doc-meta">${d.pages} page${d.pages === 1 ? '' : 's'} · ${d.chunks} chunk${d.chunks === 1 ? "" : "s"}</span>
-        <span class="badge">${d.smartSearch ? 'Hybrid AI search' : 'Keyword search'}${d.ocr ? ' · OCR' : ''}</span>
+        <span class="badge${d.pending ? ' reading' : ''}">${d.pending ? 'Reading… (ask already)' : d.smartSearch ? 'Hybrid AI search' : 'Keyword search'}${d.ocr ? ' · OCR' : ''}</span>
         <button class="icon-btn" title="Remove">✕</button>
         ${d.summary || d.questions?.length ? `<div class="doc-extra">
           ${d.summary ? `<p class="summary">${esc(d.summary)}</p>` : ''}
@@ -1142,11 +1143,10 @@ async function uploadPdf(file, fromChat = false) {
     if (fromChat) {
       chip(data.name, `Ready · ${data.pages} page${data.pages === 1 ? '' : 's'}`, 1, true);
       $('#suggest').hidden = true;
-      addMsg('bot', esc(done)
-        + (data.summary ? `<p class="summary">${esc(data.summary)}</p>` : '')
-        + (data.questions?.length ? '<p class="h">Try asking:</p>' + questionChips(data.questions) : ' Ask me anything about it 👇'));
+      addMsg('bot', esc(done) + docExtra(data));
     }
     loadDocs();
+    if (data.pending) whenRead(data.id);
   } catch (e) {
     note('⚠ ' + e.message);
     if (fromChat) chip(file.name, e.message, null, false, true);
@@ -1191,6 +1191,43 @@ function uploadWithProgress(form, onProgress) {
 }
 function questionChips(qs) {
   return qs?.length ? '<div class="qchips">' + qs.map((q) => `<button type="button" class="qchip">${esc(q)}</button>`).join('') + '</div>' : '';
+}
+
+/* Under "x is ready": its summary and question chips, or, while the AI is still reading it, a note
+   that it can be asked about already (keyword search works from the first second). */
+function docExtra(d) {
+  if (d.pending) return `<p class="summary reading" data-doc="${esc(d.id)}">Ask me anything about it now 👇 I'm reading it for a summary and question ideas…</p>`;
+  return (d.summary ? `<p class="summary">${esc(d.summary)}</p>` : '')
+    + (d.questions?.length ? '<p class="h">Try asking:</p>' + questionChips(d.questions) : ' Ask me anything about it 👇');
+}
+
+/* Waits for the background reading of a new upload, then puts its summary and question chips in place of
+   the "reading" note (in the chat and in the saved chat) and refreshes the Documents list. Gives up after
+   about 90 s, leaving a plain "ask me anything". */
+const reading = new Set();
+async function whenRead(id) {
+  if (reading.has(id)) return;
+  reading.add(id);
+  let doc = null;
+  try {
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, i < 10 ? 1000 : 2000));
+      const docs = await api('/api/documents').catch(() => null);
+      if (!docs) continue;
+      doc = docs.find((d) => d.id === id) || null;
+      if (!doc || !doc.pending) break;
+    }
+  } finally {
+    reading.delete(id);
+  }
+  const html = docExtra(doc && !doc.pending ? doc : { pending: false });
+  document.querySelectorAll(`.reading[data-doc="${CSS.escape(id)}"]`).forEach((p) => {
+    const row = p.closest('.msg');
+    p.outerHTML = html;
+    const t = Number(row?.dataset.t);
+    if (t) updateChat(sessionId, (c) => { const m = c.msgs.find((x) => x.who === 'bot' && x.t === t); if (m) m.html = row.querySelector('.bubble').innerHTML; });
+  });
+  if (doc) loadDocs();
 }
 
 // ---------- under the hood: live stats ----------

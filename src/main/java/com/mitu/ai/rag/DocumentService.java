@@ -14,6 +14,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
@@ -31,12 +33,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * Turns an uploaded file into searchable passages:
  * read the text (page by page; scanned PDFs are read by AI OCR) → split into overlapping chunks →
- * embed them in batches → store them in the visitor's private workspace, with an AI summary and
- * three suggested questions. The original file is kept so a citation can open it at the right page.
+ * store them in the visitor's private workspace at once, so keyword search works straight away →
+ * then, in the background, an AI summary with three suggested questions, and embeddings in batches
+ * for meaning search. The original file is kept so a citation can open it at the right page.
  */
 @Service
 public class DocumentService {
@@ -55,17 +60,25 @@ public class DocumentService {
     private final GeminiClient ai;
     private final VectorStore store;
     private final Path filesDir;
+    /** Where the slow AI part of an upload runs (two at a time, so uploads don't crowd the AI's rate limit). */
+    private final Executor background;
 
     @Autowired
     public DocumentService(GeminiClient ai, ObjectMapper json, @Value("${mitu.data-dir}") String dataDir) {
-        this(ai, new VectorStore(Path.of(dataDir, "mitu-index.json"), json), Path.of(dataDir, "files"));
+        this(ai, new VectorStore(Path.of(dataDir, "mitu-index.json"), json), Path.of(dataDir, "files"),
+                Executors.newFixedThreadPool(2, Thread.ofVirtual().name("mitu-reader-", 0).factory()));
     }
 
-    /** filesDir may be null: originals are then not kept (tests). */
+    /** filesDir may be null: originals are then not kept (tests). The AI part runs before the upload returns. */
     public DocumentService(GeminiClient ai, VectorStore store, Path filesDir) {
+        this(ai, store, filesDir, Runnable::run);
+    }
+
+    public DocumentService(GeminiClient ai, VectorStore store, Path filesDir, Executor background) {
         this.ai = ai;
         this.store = store;
         this.filesDir = filesDir;
+        this.background = background;
     }
 
     public DocumentService(GeminiClient ai, VectorStore store) {
@@ -204,40 +217,80 @@ public class DocumentService {
         }
         if (chunks.isEmpty()) throw new IllegalArgumentException("This file has no text to read.");
 
-        boolean smart = false;
-        if (ai.isConfigured()) {
-            try {
-                List<float[]> vectors = ai.embedDocuments(chunks.stream().map(Chunk::text).toList());
-                for (int i = 0; i < chunks.size(); i++) {
-                    Chunk c = chunks.get(i);
-                    chunks.set(i, new Chunk(c.docId(), c.docName(), c.page(), c.text(), vectors.get(i)));
-                }
-                smart = true;
-            } catch (AiException e) {
-                log.warn("Embedding failed, keyword search will be used for {}: {}", name, e.getMessage());
-            }
-        }
-
-        String summary = null;
-        List<String> questions = List.of();
-        if (ai.isConfigured()) {
-            try {
-                JsonNode s = ai.generateJson(summaryPrompt(name, pages));
-                summary = s.path("summary").asText(null);
-                List<String> qs = new ArrayList<>();
-                s.path("questions").forEach(q -> { if (qs.size() < 3 && !q.asText().isBlank()) qs.add(q.asText().trim()); });
-                questions = qs;
-            } catch (AiException e) {
-                log.info("No summary for {}: {}", name, e.getMessage());
-            }
-        }
-
         // Uploading a file with the same name again replaces the old copy instead of adding a duplicate.
         store.documents(owner).stream().filter(d -> d.name().equals(name)).forEach(d -> delete(owner, d.id()));
-        DocumentInfo doc = new DocumentInfo(id, name, pages.size(), chunks.size(), System.currentTimeMillis(), smart,
-                owner, sha, summary, questions, ocr, type);
+        // Saved now, so it can be asked about straight away (keyword search). The AI reads it in the background.
+        boolean later = ai.isConfigured();
+        DocumentInfo doc = new DocumentInfo(id, name, pages.size(), chunks.size(), System.currentTimeMillis(), false,
+                owner, sha, null, List.of(), ocr, type, later);
         store.add(doc, chunks);
-        return doc;
+        if (later) {
+            List<String> texts = chunks.stream().map(Chunk::text).toList();
+            background.execute(() -> read(doc, texts, pages));
+        }
+        return store.find(id).orElse(doc);
+    }
+
+    /**
+     * The slow AI part of an upload, once the document is already searchable by keywords: first the summary
+     * and suggested questions (what the visitor sees), then embeddings for meaning search. Each result is saved
+     * as soon as it comes; a document deleted meanwhile is left alone.
+     */
+    void read(DocumentInfo doc, List<String> texts, List<String> pages) {
+        long start = System.nanoTime();
+        DocumentInfo now = doc;
+        List<float[]> vectors = null;
+        try {
+            now = summarise(doc, pages);
+            if (!store.update(now)) return; // deleted while it was being read
+            vectors = embed(doc.name(), texts);
+        } catch (RuntimeException e) {
+            log.warn("Reading {} in the background failed", doc.name(), e);
+        } finally {
+            DocumentInfo done = now.done(vectors != null);
+            boolean kept = vectors != null ? store.update(done, vectors) : store.update(done);
+            if (kept) {
+                log.info("Read {} in the background in {} ms (meaning search: {})", doc.name(),
+                        (System.nanoTime() - start) / 1_000_000, vectors != null);
+            }
+        }
+    }
+
+    private DocumentInfo summarise(DocumentInfo doc, List<String> pages) {
+        try {
+            JsonNode s = ai.generateJson(summaryPrompt(doc.name(), pages));
+            List<String> qs = new ArrayList<>();
+            s.path("questions").forEach(q -> { if (qs.size() < 3 && !q.asText().isBlank()) qs.add(q.asText().trim()); });
+            return doc.withSummary(s.path("summary").asText(null), qs);
+        } catch (AiException e) {
+            log.info("No summary for {}: {}", doc.name(), e.getMessage());
+            return doc;
+        }
+    }
+
+    /** Embeddings for every passage, or null when the AI can't give them (keyword search is used). */
+    private List<float[]> embed(String name, List<String> texts) {
+        try {
+            List<float[]> vectors = ai.embedDocuments(texts);
+            return vectors.size() == texts.size() ? vectors : null;
+        } catch (AiException e) {
+            log.warn("Embedding failed, keyword search will be used for {}: {}", name, e.getMessage());
+            return null;
+        }
+    }
+
+    /** Documents the server stopped reading half-way (a restart during an upload): read them again. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void readUnfinished() {
+        for (DocumentInfo d : store.documents()) {
+            if (!d.pending()) continue;
+            if (!ai.isConfigured()) {
+                store.update(d.done(false));
+                continue;
+            }
+            List<String> texts = store.chunksOf(d.id()).stream().map(Chunk::text).toList();
+            background.execute(() -> read(d, texts, texts));
+        }
     }
 
     static String summaryPrompt(String name, List<String> pages) {

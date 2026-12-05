@@ -83,6 +83,35 @@ public class VectorStore {
         return had;
     }
 
+    /** Replaces a document's details (its summary, its flags). False when it was deleted meanwhile. */
+    public synchronized boolean update(DocumentInfo doc) {
+        if (!docs.containsKey(doc.id())) return false;
+        docs.put(doc.id(), doc);
+        save();
+        return true;
+    }
+
+    /**
+     * Gives a document's passages their embeddings (in the order the passages were added) and replaces its
+     * details, in one step: a search sees either all the old passages or all the new ones.
+     * False when the document was deleted meanwhile.
+     */
+    public synchronized boolean update(DocumentInfo doc, List<float[]> vectors) {
+        if (!docs.containsKey(doc.id())) return false;
+        int[] next = {0};
+        chunks.replaceAll(c -> c.docId().equals(doc.id()) && next[0] < vectors.size()
+                ? new Chunk(c.docId(), c.docName(), c.page(), c.text(), vectors.get(next[0]++))
+                : c);
+        docs.put(doc.id(), doc);
+        save();
+        return true;
+    }
+
+    /** One document's passages, in reading order. */
+    public List<Chunk> chunksOf(String docId) {
+        return chunks.stream().filter(c -> c.docId().equals(docId)).toList();
+    }
+
     /** Every document (all owners). */
     public List<DocumentInfo> documents() {
         synchronized (docs) {
