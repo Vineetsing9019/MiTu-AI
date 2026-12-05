@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mitu.ai.ai.GeminiClient;
 import com.mitu.ai.ai.GeminiProperties;
 import com.mitu.ai.chat.ChatService;
+import com.mitu.ai.store.DiskBlobs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -80,7 +81,7 @@ class SearchAndWorkspaceTest {
 
     @Test
     void sameFileTwiceIsInstantAndOthersCannotOpenOrDeleteIt(@TempDir Path dir) throws Exception {
-        DocumentService docs = new DocumentService(offlineAi, new VectorStore(dir.resolve("i.json"), json), dir.resolve("files"));
+        DocumentService docs = new DocumentService(offlineAi, new VectorStore(dir.resolve("i.json"), json), new DiskBlobs(dir));
         byte[] notes = "Shipping takes 5 days.\nReturns within 30 days.".getBytes(StandardCharsets.UTF_8);
         DocumentService.Upload first = docs.add("alice", "notes.txt", notes);
         DocumentService.Upload second = docs.add("alice", "notes-copy.txt", notes);
@@ -91,7 +92,7 @@ class SearchAndWorkspaceTest {
         assertThat(docs.add("bob", "notes.txt", notes).duplicate()).isFalse(); // fingerprints are per visitor
 
         String id = first.document().id();
-        assertThat(docs.file("alice", id)).isPresent().get().satisfies(p -> assertThat(Files.readAllBytes(p)).isEqualTo(notes));
+        assertThat(docs.file("alice", id)).hasValueSatisfying(bytes -> assertThat(bytes).isEqualTo(notes));
         assertThat(docs.file("bob", id)).isEmpty();
         assertThat(docs.delete("bob", id)).isFalse();
         assertThat(docs.delete("alice", id)).isTrue();

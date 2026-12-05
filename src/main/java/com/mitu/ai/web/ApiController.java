@@ -6,6 +6,7 @@ import com.mitu.ai.ai.Trace;
 import com.mitu.ai.chat.ChatService;
 import com.mitu.ai.rag.DocumentInfo;
 import com.mitu.ai.rag.DocumentService;
+import com.mitu.ai.store.Blobs;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
@@ -19,7 +20,7 @@ import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -81,14 +83,16 @@ public class ApiController {
     private final GeminiProperties props;
     private final DocumentService documents;
     private final ChatService chat;
+    private final Blobs blobs;
     /** Streamed answers run on Java 21 virtual threads: thousands can wait on the AI without tying up a thread each. */
     private final ExecutorService streams = Executors.newVirtualThreadPerTaskExecutor();
 
-    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat) {
+    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat, Blobs blobs) {
         this.ai = ai;
         this.props = props;
         this.documents = documents;
         this.chat = chat;
+        this.blobs = blobs;
     }
 
     /** The visitor's workspace id, or "guest" when the browser sent none (or a malformed one). */
@@ -103,7 +107,9 @@ public class ApiController {
                 "name", "MiTu AI Assistant",
                 "aiOn", ai.isConfigured(),
                 "chatModel", GeminiClient.primary(props.chatModel()),
-                "documents", documents.list(owner(user)).size());
+                "documents", documents.list(owner(user)).size(),
+                "storage", blobs.kind(),
+                "saving", documents.store().saving());
     }
 
     @PostMapping("/chat")
@@ -210,20 +216,20 @@ public class ApiController {
                                          @Parameter(description = "your workspace id") @RequestParam(value = "u", required = false) String u,
                                          @RequestHeader(value = USER_HEADER, required = false) String user) {
         String owner = owner(user != null ? user : u);
+        Optional<DocumentInfo> doc = documents.store().find(id);
         return documents.file(owner, id)
-                .map(path -> {
-                    String type = path.getFileName().toString().replaceAll(".*\\.", "");
-                    MediaType mime = switch (type) {
+                .filter(bytes -> doc.isPresent())
+                .map(bytes -> {
+                    MediaType mime = switch (doc.get().type()) {
                         case "pdf" -> MediaType.APPLICATION_PDF;
                         case "docx" -> MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
                         default -> new MediaType("text", "plain", java.nio.charset.StandardCharsets.UTF_8);
                     };
-                    String name = documents.store().find(id).map(DocumentInfo::name).orElse("document." + type);
                     return ResponseEntity.ok()
                             .contentType(mime)
-                            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(name, java.nio.charset.StandardCharsets.UTF_8).build().toString())
+                            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(doc.get().name(), java.nio.charset.StandardCharsets.UTF_8).build().toString())
                             .cacheControl(CacheControl.noStore())
-                            .<Resource>body(new FileSystemResource(path));
+                            .<Resource>body(new ByteArrayResource(bytes));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

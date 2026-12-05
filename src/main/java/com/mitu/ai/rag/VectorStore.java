@@ -3,11 +3,13 @@ package com.mitu.ai.rag;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mitu.ai.store.Blobs;
+import com.mitu.ai.store.DiskBlobs;
+import com.mitu.ai.store.StorageException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -60,14 +61,32 @@ public class VectorStore {
 
     private final List<Chunk> chunks = new CopyOnWriteArrayList<>();
     private final Map<String, DocumentInfo> docs = Collections.synchronizedMap(new LinkedHashMap<>());
-    private final Path file;
+    private final Blobs blobs;
+    private final String key;
     private final ObjectMapper json;
+    /**
+     * The saved index couldn't be read at start (the database was down): nothing is saved until it can be,
+     * so the saved copy is never overwritten by an empty one. Each save tries to read it again first.
+     */
+    private volatile boolean unread;
 
     /** file may be null for a store that is never saved (tests). */
     public VectorStore(Path file, ObjectMapper json) {
-        this.file = file;
+        this(file == null ? null : new DiskBlobs(file.toAbsolutePath().getParent()),
+                file == null ? null : file.getFileName().toString(), json);
+    }
+
+    /** The index is saved under {@code key} in {@code blobs} (null blobs: never saved). */
+    public VectorStore(Blobs blobs, String key, ObjectMapper json) {
+        this.blobs = blobs;
+        this.key = key;
         this.json = json.copy().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         load();
+    }
+
+    /** False while the saved index couldn't be read (changes are kept in memory only). */
+    public boolean saving() {
+        return blobs != null && !unread;
     }
 
     public synchronized void add(DocumentInfo doc, List<Chunk> newChunks) {
@@ -338,24 +357,46 @@ public class VectorStore {
     }
 
     private void load() {
-        if (file == null || !Files.exists(file)) return;
+        if (blobs == null) return;
+        if (!read()) log.error("Could not read the saved documents; changes stay in memory until the store can be read");
+        else log.info("Loaded {} documents ({} chunks) from {}", docs.size(), chunks.size(), blobs.kind());
+    }
+
+    /**
+     * Reads the saved index and adds the documents that aren't here yet. False when the store can't be
+     * reached; an unreadable (corrupt) index counts as read, and is replaced at the next save.
+     */
+    private synchronized boolean read() {
+        byte[] bytes;
         try {
-            Saved s = json.readValue(file.toFile(), new TypeReference<Saved>() {});
-            s.docs().stream().filter(Objects::nonNull).forEach(d -> docs.put(d.id(), d));
-            chunks.addAll(s.chunks());
-            log.info("Loaded {} documents ({} chunks)", docs.size(), chunks.size());
-        } catch (IOException e) {
-            log.warn("Could not read {}; starting empty", file, e);
+            bytes = blobs.get(key).orElse(null);
+        } catch (StorageException e) {
+            unread = true;
+            log.warn("Could not reach the saved documents: {}", e.getMessage());
+            return false;
         }
+        unread = false;
+        if (bytes == null) return true;
+        try {
+            Saved s = json.readValue(bytes, new TypeReference<Saved>() {});
+            Set<String> added = new HashSet<>();
+            for (DocumentInfo d : s.docs()) {
+                if (d != null && docs.putIfAbsent(d.id(), d) == null) added.add(d.id());
+            }
+            s.chunks().stream().filter(c -> added.contains(c.docId())).forEach(chunks::add);
+        } catch (IOException e) {
+            log.warn("Could not read {}; starting empty", key, e);
+        }
+        return true;
     }
 
     private void save() {
-        if (file == null) return;
+        if (blobs == null) return;
+        if (unread && !read()) return; // never overwrite the saved copy with less than it has
         try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            json.writeValue(file.toFile(), new Saved(documents(), new ArrayList<>(chunks)));
-        } catch (IOException e) {
-            log.warn("Could not save {}", file, e);
+            blobs.put(key, json.writeValueAsBytes(new Saved(documents(), new ArrayList<>(chunks))));
+        } catch (IOException | StorageException e) {
+            log.warn("Could not save the documents: {}", e.getMessage());
         }
     }
 }

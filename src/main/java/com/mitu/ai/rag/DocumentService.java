@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mitu.ai.ai.AiException;
 import com.mitu.ai.ai.GeminiClient;
+import com.mitu.ai.store.Blobs;
+import com.mitu.ai.store.StorageException;
 import io.micrometer.core.instrument.Metrics;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -13,7 +15,6 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -23,8 +24,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -53,36 +52,50 @@ public class DocumentService {
     static final int OCR_MAX_PAGES = 10;
     /** Plain text files have no pages, so they are cut into "pages" of about this many characters. */
     static final int TEXT_PAGE = 3000;
+    /** Documents one workspace can keep (uploading the same name again replaces it, so it never counts twice). */
+    static final int MAX_DOCS_PER_WORKSPACE = 25;
+    /**
+     * Passages the whole server keeps (all workspaces): about 180 MB saved and 80 MB of memory. Past it the
+     * oldest documents make room, so a free server (512 MB) or a free database (500 MB) never fills up.
+     */
+    static final int MAX_CHUNKS = 20_000;
+    /** Space for the original files (for "open at this page"); the oldest originals go first. */
+    static final long FILES_BUDGET = 150L * 1024 * 1024;
 
     /** What an upload produced. duplicate: the visitor had already uploaded exactly this file. */
     public record Upload(DocumentInfo document, boolean duplicate) {}
 
     private final GeminiClient ai;
     private final VectorStore store;
-    private final Path filesDir;
+    /** Where the original files are kept (null: not kept, in tests). */
+    private final Blobs files;
     /** Where the slow AI part of an upload runs (two at a time, so uploads don't crowd the AI's rate limit). */
     private final Executor background;
 
     @Autowired
-    public DocumentService(GeminiClient ai, ObjectMapper json, @Value("${mitu.data-dir}") String dataDir) {
-        this(ai, new VectorStore(Path.of(dataDir, "mitu-index.json"), json), Path.of(dataDir, "files"),
+    public DocumentService(GeminiClient ai, ObjectMapper json, Blobs blobs) {
+        this(ai, new VectorStore(blobs, "mitu-index.json", json), blobs,
                 Executors.newFixedThreadPool(2, Thread.ofVirtual().name("mitu-reader-", 0).factory()));
     }
 
-    /** filesDir may be null: originals are then not kept (tests). The AI part runs before the upload returns. */
-    public DocumentService(GeminiClient ai, VectorStore store, Path filesDir) {
-        this(ai, store, filesDir, Runnable::run);
+    /** files may be null: originals are then not kept (tests). The AI part runs before the upload returns. */
+    public DocumentService(GeminiClient ai, VectorStore store, Blobs files) {
+        this(ai, store, files, Runnable::run);
     }
 
-    public DocumentService(GeminiClient ai, VectorStore store, Path filesDir, Executor background) {
+    public DocumentService(GeminiClient ai, VectorStore store, Blobs files, Executor background) {
         this.ai = ai;
         this.store = store;
-        this.filesDir = filesDir;
+        this.files = files;
         this.background = background;
     }
 
     public DocumentService(GeminiClient ai, VectorStore store) {
-        this(ai, store, null);
+        this(ai, store, (Blobs) null);
+    }
+
+    private static String fileKey(String id, String type) {
+        return "files/" + id + "." + type;
     }
 
     public VectorStore store() {
@@ -96,6 +109,11 @@ public class DocumentService {
         String sha = sha256(bytes);
         Optional<DocumentInfo> same = store.findBySha(owner, sha);
         if (same.isPresent()) return new Upload(same.get(), true); // nothing to read, embed or pay for again
+        long others = store.documents(owner).stream().filter(d -> !d.name().equals(fileName)).count();
+        if (others >= MAX_DOCS_PER_WORKSPACE) {
+            throw new IllegalArgumentException("You have " + MAX_DOCS_PER_WORKSPACE
+                    + " documents, the most MiTu keeps for one person. Remove one in Documents, then upload again.");
+        }
 
         boolean[] ocr = {false};
         List<String> pages = switch (type) {
@@ -104,12 +122,29 @@ public class DocumentService {
             default -> textPages(new String(bytes, StandardCharsets.UTF_8));
         };
         DocumentInfo doc = addPages(owner, fileName, pages, sha, ocr[0], type);
-        if (filesDir != null) {
-            Files.createDirectories(filesDir);
-            Files.write(filesDir.resolve(doc.id() + "." + type), bytes);
+        if (files != null) {
+            try {
+                files.put(fileKey(doc.id(), type), bytes);
+                files.trim("files/", FILES_BUDGET);
+            } catch (StorageException e) {
+                log.warn("The original of {} was not kept (answers still work): {}", fileName, e.getMessage());
+            }
         }
         Metrics.counter("mitu.documents.uploaded", "type", type).increment();
         return new Upload(doc, false);
+    }
+
+    /** The oldest documents (of any workspace) are removed until {@code more} new passages fit. */
+    private void makeRoom(int more) {
+        List<DocumentInfo> oldestFirst = store.documents().stream()
+                .sorted(java.util.Comparator.comparingLong(DocumentInfo::uploadedAt)).toList();
+        int total = oldestFirst.stream().mapToInt(DocumentInfo::chunks).sum();
+        for (DocumentInfo d : oldestFirst) {
+            if (total + more <= MAX_CHUNKS) break;
+            log.info("Removing the oldest document to make room ({} passages)", d.chunks());
+            delete(d.id());
+            total -= d.chunks();
+        }
     }
 
     /** pdf, docx, txt or md; anything else is refused with a clear message. */
@@ -216,9 +251,14 @@ public class DocumentService {
             }
         }
         if (chunks.isEmpty()) throw new IllegalArgumentException("This file has no text to read.");
+        if (chunks.size() > MAX_CHUNKS / 4) {
+            throw new IllegalArgumentException("This file is too long for MiTu (about 1,500 pages of text at most). "
+                    + "Please upload the part you need.");
+        }
 
         // Uploading a file with the same name again replaces the old copy instead of adding a duplicate.
         store.documents(owner).stream().filter(d -> d.name().equals(name)).forEach(d -> delete(owner, d.id()));
+        makeRoom(chunks.size());
         // Saved now, so it can be asked about straight away (keyword search). The AI reads it in the background.
         boolean later = ai.isConfigured();
         DocumentInfo doc = new DocumentInfo(id, name, pages.size(), chunks.size(), System.currentTimeMillis(), false,
@@ -319,11 +359,11 @@ public class DocumentService {
     public boolean delete(String owner, String id) {
         Optional<DocumentInfo> doc = store.find(id).filter(d -> owner == null || owner.equals(d.owner()));
         if (doc.isEmpty()) return false;
-        if (filesDir != null) {
+        if (files != null) {
             try {
-                Files.deleteIfExists(filesDir.resolve(id + "." + doc.get().type()));
-            } catch (IOException e) {
-                log.warn("Could not delete the file of {}", id, e);
+                files.delete(fileKey(id, doc.get().type()));
+            } catch (StorageException e) {
+                log.warn("Could not delete the file of {}: {}", id, e.getMessage());
             }
         }
         return store.remove(id);
@@ -333,12 +373,11 @@ public class DocumentService {
         return delete(null, id);
     }
 
-    /** The original file of the owner's document, for "open at this page". */
-    public Optional<Path> file(String owner, String id) {
-        if (filesDir == null) return Optional.empty();
+    /** The original file of the owner's document (its bytes), for "open at this page". */
+    public Optional<byte[]> file(String owner, String id) {
+        if (files == null) return Optional.empty();
         return store.find(id)
                 .filter(d -> owner.equals(d.owner()))
-                .map(d -> filesDir.resolve(id + "." + d.type()))
-                .filter(Files::exists);
+                .flatMap(d -> files.get(fileKey(id, d.type())));
     }
 }

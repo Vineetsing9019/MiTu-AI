@@ -43,6 +43,14 @@ public class ErrorHandler extends ResponseEntityExceptionHandler {
         return p;
     }
 
+    @ExceptionHandler(com.mitu.ai.store.StorageException.class)
+    public ProblemDetail storage(com.mitu.ai.store.StorageException e) {
+        log.warn("Storage unavailable: {}", e.getMessage());
+        ProblemDetail p = problem(HttpStatus.SERVICE_UNAVAILABLE, "MiTu can't reach its storage right now. Please try again in a minute.");
+        p.setTitle("Storage unavailable");
+        return p;
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail bad(IllegalArgumentException e) {
         ProblemDetail p = problem(HttpStatus.BAD_REQUEST, e.getMessage());

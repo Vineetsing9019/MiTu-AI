@@ -5,8 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.annotations.Operation;
+import com.mitu.ai.store.Blobs;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,8 +20,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -29,10 +27,10 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
- * Two small features that need the server, both stored as JSON files under {@code mitu.data-dir}:
+ * Two small features that need the server, both kept in MiTu's store (the data folder, or Postgres when
+ * {@code DATABASE_URL} is set):
  *
  * <ul>
  *   <li><b>Share a chat</b>: {@code POST /api/share} saves a read-only copy (titles and plain text only, never
@@ -59,16 +57,14 @@ public class ShareSyncController {
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
     private final ObjectMapper json;
-    private final Path shares;
-    private final Path sync;
+    private final Blobs blobs;
     private final SecureRandom random = new SecureRandom();
     /** Share links made per workspace in the current hour: [hour, count]. */
     private final Map<String, long[]> recentShares = new ConcurrentHashMap<>();
 
-    public ShareSyncController(ObjectMapper json, @Value("${mitu.data-dir}") String dataDir) {
+    public ShareSyncController(ObjectMapper json, Blobs blobs) {
         this.json = json;
-        this.shares = Path.of(dataDir, "shares");
-        this.sync = Path.of(dataDir, "sync");
+        this.blobs = blobs;
     }
 
     // ---------- share ----------
@@ -79,7 +75,7 @@ public class ShareSyncController {
                                                      @RequestBody JsonNode body) throws IOException {
         String owner = ApiController.owner(user);
         if (!underHourlyLimit(owner)) return problem(HttpStatus.TOO_MANY_REQUESTS, "You've made a lot of share links this hour. Please try again later.");
-        if (count(shares) >= MAX_FILES) return problem(HttpStatus.SERVICE_UNAVAILABLE, "Sharing is full right now. Please try again later.");
+        if (blobs.count("shares/") >= MAX_FILES) return problem(HttpStatus.SERVICE_UNAVAILABLE, "Sharing is full right now. Please try again later.");
 
         String title = text(body.path("title"), 120);
         JsonNode in = body.path("messages");
@@ -100,8 +96,7 @@ public class ShareSyncController {
         if (bytes.length > MAX_SHARE_BYTES) return problem(HttpStatus.PAYLOAD_TOO_LARGE, "This chat is too long to share.");
 
         String id = newShareId();
-        Files.createDirectories(shares);
-        Files.write(shares.resolve(id + ".json"), bytes);
+        blobs.put("shares/" + id + ".json", bytes);
         return ResponseEntity.ok(Map.of("id", id, "url", "/share.html?id=" + id));
     }
 
@@ -109,9 +104,9 @@ public class ShareSyncController {
     @Operation(summary = "Read a shared chat")
     public ResponseEntity<JsonNode> shared(@PathVariable String id) throws IOException {
         if (!SHARE_ID.matcher(id).matches()) return ResponseEntity.notFound().build();
-        Path file = shares.resolve(id + ".json");
-        if (!Files.isRegularFile(file)) return ResponseEntity.notFound().build();
-        return ResponseEntity.ok(json.readTree(file.toFile()));
+        return blobs.get("shares/" + id + ".json")
+                .map(bytes -> ResponseEntity.ok(readTree(bytes)))
+                .orElse(ResponseEntity.notFound().build());
     }
 
     // ---------- sync ----------
@@ -121,9 +116,8 @@ public class ShareSyncController {
     public ResponseEntity<JsonNode> pull(@RequestHeader(value = ApiController.USER_HEADER, required = false) String user) throws IOException {
         String owner = ApiController.owner(user);
         if ("guest".equals(owner)) return problemNode(HttpStatus.BAD_REQUEST, "No workspace.");
-        Path file = syncFile(owner);
         ObjectNode out = json.createObjectNode();
-        out.set("chats", Files.isRegularFile(file) ? json.readTree(file.toFile()) : json.createArrayNode());
+        out.set("chats", blobs.get(syncKey(owner)).map(this::readTree).orElse(json.createArrayNode()));
         return ResponseEntity.ok(out);
     }
 
@@ -137,20 +131,19 @@ public class ShareSyncController {
         if (!chats.isArray()) return problem(HttpStatus.BAD_REQUEST, "Expected a list of chats.");
         byte[] bytes = json.writeValueAsBytes(chats);
         if (bytes.length > MAX_SYNC_BYTES) return problem(HttpStatus.PAYLOAD_TOO_LARGE, "Your chats are too big to sync.");
-        Path file = syncFile(owner);
-        if (!Files.exists(file) && count(sync) >= MAX_FILES) return problem(HttpStatus.SERVICE_UNAVAILABLE, "Sync is full right now.");
-        Files.createDirectories(sync);
-        Files.write(file, bytes);
+        String key = syncKey(owner);
+        if (!blobs.exists(key) && blobs.count("sync/") >= MAX_FILES) return problem(HttpStatus.SERVICE_UNAVAILABLE, "Sync is full right now.");
+        blobs.put(key, bytes);
         return ResponseEntity.ok(Map.of("saved", chats.size()));
     }
 
     // ---------- helpers ----------
 
-    /** The workspace id is a secret, so files are named by its SHA-256, never by the id itself. */
-    private Path syncFile(String owner) {
+    /** The workspace id is a secret, so it is saved under its SHA-256, never under the id itself. */
+    private static String syncKey(String owner) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(owner.getBytes(StandardCharsets.UTF_8));
-            return sync.resolve(HexFormat.of().formatHex(hash) + ".json");
+            return "sync/" + HexFormat.of().formatHex(hash) + ".json";
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
@@ -177,10 +170,11 @@ public class ShareSyncController {
         return s.length() > max ? s.substring(0, max) : s;
     }
 
-    private static long count(Path dir) throws IOException {
-        if (!Files.isDirectory(dir)) return 0;
-        try (Stream<Path> files = Files.list(dir)) {
-            return files.count();
+    private JsonNode readTree(byte[] bytes) {
+        try {
+            return json.readTree(bytes);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 
