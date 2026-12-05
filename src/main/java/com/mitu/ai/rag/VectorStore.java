@@ -144,6 +144,21 @@ public class VectorStore {
         Set<String> allowed = new HashSet<>();
         documents(owner).forEach(d -> allowed.add(d.id()));
         List<Chunk> pool = chunks.stream().filter(c -> owner == null || allowed.contains(c.docId())).toList();
+        return rank(question, queryVector, k, pool, minSimilarity);
+    }
+
+    /**
+     * The best passages of one document (for comparing documents): the same hybrid ranking, no relevance
+     * floor, and its first passages when nothing matches, so every compared document is represented.
+     */
+    public List<Hit> searchIn(String question, float[] queryVector, int k, String docId) {
+        List<Chunk> pool = chunks.stream().filter(c -> c.docId().equals(docId)).toList();
+        List<Hit> hits = rank(question, queryVector, k, pool, 0);
+        if (!hits.isEmpty()) return hits;
+        return pool.stream().limit(k).map(c -> new Hit(c, 0)).toList();
+    }
+
+    private List<Hit> rank(String question, float[] queryVector, int k, List<Chunk> pool, double minSimilarity) {
         if (pool.isEmpty()) return List.of();
 
         List<Hit> keyword = bm25(question, pool);

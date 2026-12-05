@@ -63,7 +63,17 @@ public class ApiController {
     static final String USER_HEADER = "X-Mitu-User";
     private static final java.util.regex.Pattern USER_ID = java.util.regex.Pattern.compile("[A-Za-z0-9-]{8,64}");
 
-    public record ChatRequest(@NotBlank @Size(max = 2000) String question, String sessionId) {}
+    public record ChatRequest(@NotBlank @Size(max = 2000) String question, String sessionId, Boolean docsOnly) {
+        public ChatRequest(String question, String sessionId) {
+            this(question, sessionId, null);
+        }
+
+        boolean onlyDocs() {
+            return Boolean.TRUE.equals(docsOnly);
+        }
+    }
+
+    public record QuizRequest(Integer count) {}
 
     public record FeedbackRequest(@NotBlank @Pattern(regexp = "up|down") String vote, String mode) {}
 
@@ -100,7 +110,7 @@ public class ApiController {
     @Operation(summary = "Ask a question (whole answer at once)")
     public ChatService.Reply chat(@Valid @RequestBody ChatRequest req,
                                   @RequestHeader(value = USER_HEADER, required = false) String user) {
-        return chat.ask(owner(user), req.sessionId(), req.question(), null);
+        return chat.ask(owner(user), req.sessionId(), req.question(), null, req.onlyDocs());
     }
 
     /**
@@ -125,7 +135,7 @@ public class ApiController {
                     } catch (IOException e) {
                         throw new IllegalStateException("The visitor closed the page", e);
                     }
-                });
+                }, req.onlyDocs());
                 // Where the time went (shown in the log, and sent to the page for anyone who wants to look).
                 Map<String, Object> timing = Map.of("firstWordMs", trace.firstTokenMs(), "totalMs", trace.elapsedMs(), "steps", trace.steps());
                 log.info("Answered in {} ms (first word {} ms, mode {}): {}", trace.elapsedMs(), trace.firstTokenMs(), reply.mode(), trace.steps());
@@ -148,6 +158,13 @@ public class ApiController {
                 .header("X-Accel-Buffering", "no") // proxies: pass each event on at once
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
+    }
+
+    @PostMapping("/quiz")
+    @Operation(summary = "A multiple-choice quiz on your latest document")
+    public com.fasterxml.jackson.databind.node.ObjectNode quiz(@RequestBody(required = false) QuizRequest req,
+                                                              @RequestHeader(value = USER_HEADER, required = false) String user) {
+        return chat.quiz(owner(user), req == null || req.count() == null ? 5 : req.count());
     }
 
     @DeleteMapping("/chat/{sessionId}")

@@ -118,7 +118,7 @@ class RagTest {
     @Test
     void offlineChatWithNoDocumentsGreets() {
         DocumentService docs = new DocumentService(offlineAi, new VectorStore(null, json));
-        ChatService.Reply reply = new ChatService(offlineAi, docs, new com.mitu.ai.ai.WikipediaClient(json), new com.mitu.ai.ai.NewsClient()).ask("s", "hello");
+        ChatService.Reply reply = new ChatService(offlineAi, docs, new com.mitu.ai.ai.WikipediaClient(json), new com.mitu.ai.ai.NewsClient()).ask("s", "What can you do for me?");
         assertThat(reply.answer()).contains("MiTu");
         assertThat(reply.sources()).isEmpty();
     }
