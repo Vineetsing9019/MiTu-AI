@@ -6,6 +6,8 @@ import com.mitu.ai.ai.Trace;
 import com.mitu.ai.chat.ChatService;
 import com.mitu.ai.rag.DocumentInfo;
 import com.mitu.ai.rag.DocumentService;
+import com.mitu.ai.stats.Startup;
+import com.mitu.ai.stats.UsageLog;
 import com.mitu.ai.store.Blobs;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
@@ -77,22 +79,27 @@ public class ApiController {
 
     public record QuizRequest(Integer count) {}
 
-    public record FeedbackRequest(@NotBlank @Pattern(regexp = "up|down") String vote, String mode) {}
+    /** reason: for a 👎, the choice picked on the page ("Too long"); only the choice is kept, never typed words. */
+    public record FeedbackRequest(@NotBlank @Pattern(regexp = "up|down") String vote, String mode, @Size(max = 300) String reason) {}
 
     private final GeminiClient ai;
     private final GeminiProperties props;
     private final DocumentService documents;
     private final ChatService chat;
     private final Blobs blobs;
+    private final UsageLog usage;
+    private final Startup startup;
     /** Streamed answers run on Java 21 virtual threads: thousands can wait on the AI without tying up a thread each. */
     private final ExecutorService streams = Executors.newVirtualThreadPerTaskExecutor();
 
-    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat, Blobs blobs) {
+    public ApiController(GeminiClient ai, GeminiProperties props, DocumentService documents, ChatService chat, Blobs blobs, UsageLog usage, Startup startup) {
         this.ai = ai;
         this.props = props;
         this.documents = documents;
         this.chat = chat;
         this.blobs = blobs;
+        this.usage = usage;
+        this.startup = startup;
     }
 
     /** The visitor's workspace id, or "guest" when the browser sent none (or a malformed one). */
@@ -116,7 +123,10 @@ public class ApiController {
     @Operation(summary = "Ask a question (whole answer at once)")
     public ChatService.Reply chat(@Valid @RequestBody ChatRequest req,
                                   @RequestHeader(value = USER_HEADER, required = false) String user) {
-        return chat.ask(owner(user), req.sessionId(), req.question(), null, req.onlyDocs());
+        long start = System.nanoTime();
+        ChatService.Reply reply = chat.ask(owner(user), req.sessionId(), req.question(), null, req.onlyDocs());
+        usage.answered(reply.mode(), -1, (System.nanoTime() - start) / 1_000_000);
+        return reply;
     }
 
     /**
@@ -145,6 +155,7 @@ public class ApiController {
                 // Where the time went (shown in the log, and sent to the page for anyone who wants to look).
                 Map<String, Object> timing = Map.of("firstWordMs", trace.firstTokenMs(), "totalMs", trace.elapsedMs(), "steps", trace.steps());
                 log.info("Answered in {} ms (first word {} ms, mode {}): {}", trace.elapsedMs(), trace.firstTokenMs(), reply.mode(), trace.steps());
+                usage.answered(reply.mode(), trace.firstTokenMs(), trace.elapsedMs());
                 emitter.send(SseEmitter.event().name("timing").data(timing));
                 emitter.send(SseEmitter.event().name("done").data(reply));
                 emitter.complete();
@@ -196,7 +207,9 @@ public class ApiController {
         String name = file.getOriginalFilename() == null || file.getOriginalFilename().isBlank() ? "document" : file.getOriginalFilename();
         name = Path.of(name.replace('\\', '/')).getFileName().toString(); // never trust a path from the browser
         if (file.isEmpty()) throw new IllegalArgumentException("That file is empty.");
-        return documents.add(owner(user), name, file.getBytes());
+        DocumentService.Upload up = documents.add(owner(user), name, file.getBytes());
+        if (!up.duplicate()) usage.uploaded();
+        return up;
     }
 
     @DeleteMapping("/documents/{id}")
@@ -239,6 +252,7 @@ public class ApiController {
     public ResponseEntity<Void> feedback(@Valid @RequestBody FeedbackRequest req) {
         String mode = req.mode() != null && req.mode().matches("[a-z]{2,10}") ? req.mode() : "unknown";
         Metrics.counter("mitu.feedback", "vote", req.vote(), "mode", mode).increment();
+        usage.rated("up".equals(req.vote()), req.reason());
         return ResponseEntity.noContent().build();
     }
 
@@ -261,6 +275,41 @@ public class ApiController {
         s.put("breakerOpen", ai.breakerOpen());
         s.put("uptimeMinutes", ManagementFactory.getRuntimeMXBean().getUptime() / 60_000);
         s.put("javaVersion", Runtime.version().feature());
+        double answerHits = sum("mitu.answer.cache", "result", "hit");
+        double answerMisses = sum("mitu.answer.cache", "result", "miss");
+        s.put("answerCacheHitRate", answerHits + answerMisses == 0 ? 0 : Math.round(100 * answerHits / (answerHits + answerMisses)));
+        s.put("readySeconds", startup.readySeconds());
+        s.put("cds", Startup.cds());
+        s.put("storage", blobs.kind());
+        s.put("saving", documents.store().saving());
+        // The stats page: the last 14 days, and where answers came from and why people gave a 👎 in that time.
+        Map<String, Long> modes = new java.util.TreeMap<>();
+        Map<String, Long> reasons = new java.util.TreeMap<>();
+        List<Map<String, Object>> daily = new java.util.ArrayList<>();
+        long[] firstWord = {0, 0};
+        long[] answer = {0, 0};
+        for (UsageLog.Day d : usage.lastDays(14)) {
+            d.modes.forEach((k, v) -> modes.merge(k, v, Long::sum));
+            d.reasons.forEach((k, v) -> reasons.merge(k, v, Long::sum));
+            firstWord[0] += d.firstWordMsSum;
+            firstWord[1] += d.firstWordCount;
+            answer[0] += d.answerMsSum;
+            answer[1] += d.answerCount;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("date", d.date);
+            row.put("questions", d.questions);
+            row.put("firstWordMs", d.firstWordCount == 0 ? null : d.firstWordMsSum / d.firstWordCount);
+            row.put("answerMs", d.answerCount == 0 ? null : d.answerMsSum / d.answerCount);
+            row.put("up", d.up);
+            row.put("down", d.down);
+            row.put("uploads", d.uploads);
+            daily.add(row);
+        }
+        s.put("days", daily);
+        s.put("modes", modes);
+        s.put("reasons", reasons);
+        s.put("firstWordAvgMs", firstWord[1] == 0 ? null : firstWord[0] / firstWord[1]);
+        s.put("answerAvgMs", answer[1] == 0 ? null : answer[0] / answer[1]);
         return s;
     }
 

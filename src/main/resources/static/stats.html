@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Usage and speed · MiTu AI</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="stats-page">
+  <header class="viewer-head">
+    <a href="/" class="round ghost" aria-label="Back to MiTu" title="Back to MiTu">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+    </a>
+    <div class="viewer-title"><b>Usage and speed</b><small id="range">Last 14 days</small></div>
+  </header>
+
+  <main class="sp-main" id="main" aria-busy="true">
+    <section class="sp-kpis" id="kpis" aria-label="Headline numbers"></section>
+
+    <section class="sp-card" aria-labelledby="qTitle">
+      <h2 id="qTitle">Questions per day</h2>
+      <p class="sp-sub" id="qSub"></p>
+      <div class="sp-chart" id="qChart"></div>
+      <details class="sp-table"><summary>Show as a table</summary><div id="qTable"></div></details>
+    </section>
+
+    <section class="sp-card" aria-labelledby="sTitle">
+      <h2 id="sTitle">How fast answers come</h2>
+      <p class="sp-sub">Average per day, in seconds: the first word shows up long before the whole answer is written.</p>
+      <div class="sp-legend" id="sLegend"></div>
+      <div class="sp-chart" id="sChart"></div>
+      <details class="sp-table"><summary>Show as a table</summary><div id="sTable"></div></details>
+    </section>
+
+    <div class="sp-two">
+      <section class="sp-card" aria-labelledby="mTitle">
+        <h2 id="mTitle">Where answers came from</h2>
+        <p class="sp-sub">Answers in the last 14 days.</p>
+        <div id="mBars"></div>
+      </section>
+      <section class="sp-card" aria-labelledby="rTitle">
+        <h2 id="rTitle">Why answers got a 👎</h2>
+        <p class="sp-sub">The reason picked, in the last 14 days.</p>
+        <div id="rBars"></div>
+      </section>
+    </div>
+
+    <p class="sp-note">Counts only: MiTu never keeps questions, answers or anything typed with a 👎.
+      Today's numbers are saved every 5 minutes. Raw numbers: <a href="/api/stats">/api/stats</a> ·
+      <a href="/actuator/health">health</a> · <a href="/swagger-ui.html">API docs</a></p>
+  </main>
+  <div id="tip" class="sp-tip" role="status" hidden></div>
+  <script src="stats.js"></script>
+</body>
+</html>

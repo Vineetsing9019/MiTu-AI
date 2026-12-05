@@ -231,10 +231,11 @@ document.addEventListener('keydown', (e) => {
 $('#helpBtn')?.addEventListener('click', openShortcuts);
 
 // ---------- 👎 asks what was wrong ----------
+// Only the choice is kept (counted on the stats page), so there is no box to type in: nobody would read it.
 const REASONS = ['Wrong answer', 'Not from my document', 'Too long', 'Hard to understand', 'Too slow'];
 function askReason(btn, mode) {
   const box = sheet('What was wrong?', `<div class="reason-chips">${REASONS.map((r) => `<button type="button" class="qchip" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
-    <label class="field">Anything else? (optional)<textarea id="reasonText" rows="2" maxlength="200" placeholder="Tell us in a few words"></textarea></label>
+    <p class="sheet-note">Only your choice is counted. Your question and the answer are not kept.</p>
     <div class="sheet-acts"><button type="button" class="small-btn" data-close>Skip</button><button type="button" class="primary-btn" id="reasonSend">Send</button></div>`);
   let picked = '';
   box.querySelector('.reason-chips').addEventListener('click', (e) => {
@@ -247,8 +248,7 @@ function askReason(btn, mode) {
     fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vote: 'down', mode, reason }) }).catch(() => {});
   };
   box.querySelector('#reasonSend').addEventListener('click', () => {
-    const extra = box.querySelector('#reasonText').value.trim();
-    send([picked, extra].filter(Boolean).join(': ').slice(0, 200));
+    send(picked);
     box.remove();
     toast('Thanks, that helps MiTu get better');
   });
