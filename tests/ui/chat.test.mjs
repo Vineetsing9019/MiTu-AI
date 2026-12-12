@@ -98,6 +98,7 @@ check('19 Regenerate replaces the answer (screen and saved chat)', (await val(()
 queue.push({ body: sse('Simpler: it is a summary.') });
 await page.evaluate(() => document.querySelector('.msg.bot:last-child .follow-ups .qchip').click());
 await waitAnswer(2);
+check('21a Follow-up chips each stay on one line', await val(() => ((cs) => cs.length === 3 && cs.every((c) => c.getBoundingClientRect().height < 40))([...document.querySelectorAll('.msg.bot:last-child .follow-ups .qchip')])));
 check('21b Follow-up chip asks it; older answer hides its chips', (await val(() => document.querySelectorAll('.msg.user').length)) === 2 && (await val(() => getComputedStyle(document.querySelector('.msg.bot .follow-ups')).display)) === 'none');
 
 // 20 edit
@@ -225,7 +226,29 @@ await phone.screenshot({ path: out('v3-phone-drawer.png') });
 await phone.keyboard.press('Escape');
 check('12 Phone: Esc closes the drawer', await phone.evaluate(() => !document.querySelector('#history').classList.contains('open')));
 await phone.screenshot({ path: out('v3-phone.png') });
+// 37 Phone layout (12 Dec 2026): slim header, the box at the bottom with no page scroll, no keyboard-only Shortcuts.
+const pl = await phone.evaluate(() => ({
+  top: document.querySelector('.top').getBoundingClientRect().height,
+  scrolls: document.documentElement.scrollHeight > innerHeight + 1,
+  askBottom: document.querySelector('#ask').getBoundingClientRect().bottom,
+  vh: innerHeight,
+  help: !!document.querySelector('#helpBtn').offsetParent,
+  footer: !!document.querySelector('footer').offsetParent,
+  sub: !!document.querySelector('.brand p').offsetParent,
+}));
+check('37 Phone: slim header (no subtitle, under 60 px)', pl.top < 60 && !pl.sub, JSON.stringify(pl));
+check('37b Phone: chat fills the screen, page itself does not scroll, box near the bottom', !pl.scrolls && pl.askBottom > pl.vh - 60 && pl.askBottom <= pl.vh, JSON.stringify(pl));
+check('37c Phone: no Shortcuts link and no footer on the chat', !pl.help && !pl.footer);
+await phone.evaluate(() => document.querySelector('.tab[data-tab=docs]').click());
+check('37d Phone: footer links still on the Documents tab', await phone.evaluate(() => !!document.querySelector('footer').offsetParent));
 await other.close();
+// 38 Wide screen: header and chat share one width, and the page does not scroll.
+const dl = await val(() => ({
+  logo: document.querySelector('.logo').getBoundingClientRect().left,
+  layout: document.querySelector('#chatLayout').getBoundingClientRect().left,
+  scrolls: document.documentElement.scrollHeight > innerHeight + 1,
+}));
+check('38 Desktop: logo lines up with the chat, no page scroll', Math.abs(dl.logo - dl.layout) < 2 && !dl.scrolls, JSON.stringify(dl));
 
 // 36 Each answer belongs to its chat. Found live on 5 Dec: after "New chat" during an answer, the new chat
 // showed Stop (Enter did nothing), and the answer, when it came, was saved into the new chat.

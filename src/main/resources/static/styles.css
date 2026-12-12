@@ -510,3 +510,40 @@ svg.hovering .sp-col:not(.on) { opacity: .45; }
 .sp-tip-row { display: flex; align-items: center; gap: 6px; }
 .sp-tip-row b { font-size: 13px; font-variant-numeric: tabular-nums; }
 .sp-tip-row span { color: var(--muted); }
+
+/* ---- 12 Dec 2026 polish: one page width, a chat that fills the screen, a compact phone header ---- */
+/* Header, tabs and chat line up on one width on a wide screen (they were 980 and 1120 apart). */
+@media (min-width: 900px) { body:has(#chat.active) :is(.top, .tabs) { max-width: 1120px; } }
+/* The chat fills exactly the space between the tabs and the footer, so the page itself never scrolls
+   (it used a fixed guess of the header's height, which left the footer half off screen). */
+body:has(#chat.active) { height: 100dvh; }
+body:has(#chat.active) main { display: flex; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+#chat.active { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+#chat.active .chat-layout, #chat.active .chat-layout.side-open { flex: 1; height: auto; min-height: 380px; }
+body:has(#chat.active) footer { padding: 6px 18px 10px; }
+/* Keyboard shortcuts mean nothing on a touch screen. */
+@media (hover: none) and (pointer: coarse) { #helpBtn { display: none; } }
+@media (max-width: 560px) {
+  /* Phone: a slim header gives the chat about 70 px more room. */
+  .top { padding: 10px 16px 6px; }
+  .logo { width: 34px; height: 34px; border-radius: 11px; font-size: 17px; }
+  .brand { gap: 10px; }
+  .brand h1 { font-size: 18px; }
+  .brand p { display: none; }
+  .theme { width: 34px; height: 34px; }
+  .tab { padding: 9px 12px; }
+  main { padding: 12px 14px; }
+  body:has(#chat.active) footer { display: none; } /* its links are on the Documents tab */
+  .msg.bot .bubble { max-width: calc(100% - 40px); }
+  .bubble { padding: 11px 13px; }
+  /* The three follow-ups sit in one row you can swipe, not a stack of three lines. */
+  .follow-ups { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -13px; padding-right: 13px; }
+  .follow-ups::-webkit-scrollbar { display: none; }
+  .follow-ups .qchip { flex: none; white-space: nowrap; }
+  .hero { padding: 12px 4px; }
+  .hero h2 { font-size: 20px; }
+}
+/* A wider chats panel, so a chat's name isn't cut to three words by its pin / rename / delete. */
+@media (min-width: 1100px) { .chat-layout.side-open { grid-template-columns: 280px minmax(0, 1fr); } }
+@media (max-width: 560px) { .pill { font-size: 11px; padding: 5px 10px; } }
+@media (hover: none) and (pointer: coarse) { .on-mouse { display: none; } }
