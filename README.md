@@ -110,6 +110,19 @@ flowchart LR
 
 ### How a question is answered (RAG)
 
+```mermaid
+flowchart LR
+    P[Upload a PDF] --> T[Read text<br/>page by page<br/>PDFBox or AI OCR]
+    T --> CK[Chunk<br/>~900 chars, 150 overlap<br/>each keeps its page]
+    CK --> E[Embed<br/>gemini-embedding-001<br/>batches of 100]
+    E --> VS[(Vector store<br/>per workspace)]
+    Q[Question] --> QE[Embed the question]
+    QE --> R[Retrieve top 5<br/>cosine + BM25, RRF, MMR]
+    VS --> R
+    R --> G[Gemini answers from<br/>the fenced passages]
+    G --> A["Streamed answer with<br/>page citations [1] file · p.2"]
+```
+
 1. **Ingest:** PDFBox reads the PDF **page by page**, so every chunk remembers its page number. Scanned pages are read by Gemini's OCR.
 2. **Chunk:** the text is cut into ~900-character pieces with a 150-character overlap, at sentence ends where possible, so no fact is split in half.
 3. **Embed (in the background):** each chunk becomes a 768-number vector (`gemini-embedding-001`, task type `RETRIEVAL_DOCUMENT`), 100 chunks per batch call. Until then, keyword search answers.
