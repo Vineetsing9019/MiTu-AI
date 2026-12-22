@@ -184,7 +184,7 @@ docker run -p 8080:8080 -e GEMINI_API_KEY=your_key_here mitu-ai
 4. Optional, to keep documents across deploys: create a free [Supabase](https://supabase.com) project, copy its **Session pooler** connection string (Render needs IPv4) and add it as `DATABASE_URL`. MiTu creates its one table itself, and `/api/status` then shows `"storage": "postgres"`.
 5. Open the `https://mitu-ai-….onrender.com` link.
 
-> The free plan sleeps after 15 minutes idle (the repo's *Keep the demo awake* workflow pings it every 10 minutes). Without `DATABASE_URL`, its disk is temporary: documents and usage counts reset on each deploy.
+> The free plan sleeps after 15 minutes idle and the first visit wakes it in about 40 seconds (the *Keep the demo awake* workflow can be run by hand to wake it before a demo). Without `DATABASE_URL`, its disk is temporary: documents and usage counts reset on each deploy.
 
 ## Configuration
 

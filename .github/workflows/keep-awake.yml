@@ -1,11 +1,12 @@
-# Keeps the live demo awake. Render's free plan puts a web service to sleep after 15 minutes without
-# visitors, and the next visitor then waits about a minute while it starts again. A light ping every
-# 10 minutes avoids that (one always-on service fits in Render's 750 free hours a month).
+# Wakes the live demo on demand. Render's free plan puts a web service to sleep after 15 minutes
+# without visitors, and the next visitor then waits about 40 seconds while it starts again.
+# The every-10-minutes schedule was turned off on 22 Dec 2026: keeping MiTu awake all month used
+# about 744 of the workspace's 750 free hours, leaving none for the other demo APIs. Now every
+# service sleeps when idle and wakes on the first visit. Run this by hand (Actions -> Run workflow)
+# before a demo to wake MiTu straight away.
 name: Keep the demo awake
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions: {}
