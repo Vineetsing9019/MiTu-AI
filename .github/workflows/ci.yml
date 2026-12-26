@@ -37,7 +37,7 @@ jobs:
           fi
       - name: Coverage report (JaCoCo)
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: target/site/jacoco/
@@ -86,7 +86,7 @@ jobs:
         run: sh tests/ui/run.sh
       - name: Screenshots
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: browser-screenshots
           path: tests/ui/out/
